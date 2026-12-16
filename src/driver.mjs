@@ -4,17 +4,22 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { CodemodeSandbox } from '@earendil-works/pi-codemode';
-import { app, executable, env, guard, stopPrivate } from './lifetime.mjs';
+import { env, guard, stopPrivate } from './lifetime.mjs';
 import { McpClient, StdioTransport } from '@earendil-works/pi-mcp';
+import { verifyDriver, findDriver } from './installation.mjs';
+import pkg from '../package.json' with { type: 'json' };
 
 const run = promisify(execFile);
 
 // 每次运行使用私有 socket。只关闭本次启动的实例，不改变常驻服务或其他客户端的权限。
 export class Driver {
-  async start(signal, { fullAccess = true, fast = false } = {}) {
+  async start(signal, { fullAccess = true } = {}) {
     signal?.throwIfAborted();
     if (process.platform !== 'darwin') throw new Error('zerox-cu 需要 macOS。');
-    await stat(executable).catch(() => { throw new Error('未找到 /Applications/CuaDriver.app，请先安装 Cua Driver。'); });
+    // GUI 安装后可在同一进程里立即复检。启动和后续 MCP 调用使用同一份已验证的驱动。
+    const app = findDriver();
+    await verifyDriver(app, signal);
+    this.app = app;
     this.dir = await mkdtemp('/private/tmp/zerox-cu-');
     await chmod(this.dir, 0o700);
     this.socket = join(this.dir, 'cua.sock');
@@ -22,9 +27,11 @@ export class Driver {
     try {
       await run('/usr/bin/open', ['-n', '-g', '-a', app, '--args', 'serve',
         '--socket', this.socket, '--pid-file', this.pidfile,
-        ...(fullAccess ? ['--permission-mode', 'unrestricted', '--dangerously-bypass-approvals'] : []),
+        // --no-overlay 也会禁用窗口专用的虚拟指针。任务保留该能力，关闭移动动画并尽快隐藏。
+        ...(fullAccess ? ['--permission-mode', 'unrestricted', '--dangerously-bypass-approvals',
+          '--cursor-reduced-motion', 'on', '--glide-ms', '0', '--dwell-ms', '0', '--idle-hide-ms', '120'] : ['--no-overlay']),
         // 系统授权由 doctor/CLI 单独检查。这里停用重复的引导窗口，macOS 的实际授权不变。
-        '--no-permissions-gate', ...(fast ? ['--no-overlay'] : ['--cursor-reduced-motion', 'on'])], { env, timeout: 12_000 });
+        '--no-permissions-gate', '--no-automation-prompts'], { env, timeout: 12_000 });
       for (let i = 0; i < 100; i++) {
         if (await stat(this.socket).then(s => s.isSocket(), () => false)) break;
         if (i === 99) throw new Error('CuaDriver 未能启动专用服务。请检查 macOS 权限和 Cua Driver 版本。');
@@ -40,10 +47,10 @@ export class Driver {
     }
   }
 
-  async inspect(signal) {
-    // 避免全局 CLI 误读其他实例的状态。诊断也通过 Pi CodeMode 查询本连接，不触发系统弹窗。
+  async inspect(signal, prompt = false) {
+    // 默认只读。只有用户点击「请求权限」或显式传入 CLI 参数才触发系统弹窗。
     const vm = new CodemodeSandbox({ timeoutMs: 12000, tools: [
-      { name: 'check_permissions', execute: (_, ctx) => this.call('check_permissions', { prompt: false }, ctx.signal) },
+      { name: 'check_permissions', execute: (_, ctx) => this.call('check_permissions', { prompt }, ctx.signal) },
     ] });
     try {
       const result = await vm.execute('return await tools.check_permissions({})', { signal });
@@ -66,10 +73,10 @@ export class Driver {
   async openConnection(signal) {
     signal?.throwIfAborted();
     const transport = new StdioTransport({
-      command: executable, args: ['mcp', '--socket', this.socket],
+      command: join(this.app, 'Contents/MacOS/cua-driver'), args: ['mcp', '--socket', this.socket],
       env, inheritEnv: false, maxMessageBytes: 24 * 1024 ** 2,
     });
-    const client = new McpClient({ name: 'zerox-cu', version: '1.2.0', requestTimeoutMs: 30_000, connectTimeoutMs: 12_000 });
+    const client = new McpClient({ name: 'zerox-cu', version: pkg.version, requestTimeoutMs: 30_000, connectTimeoutMs: 12_000 });
     this.client = client;
     await client.connect(transport);
     this.catalog = new Map((await client.listTools({ signal })).map(t => [t.name, t]));
@@ -86,7 +93,7 @@ export class Driver {
     if (!this.dir || this.closed) return;
     this.closed = true;
     await this.client?.close().catch(() => {});
-    await stopPrivate(this.dir);
+    await stopPrivate(this.dir, this.app);
     this.stopGuard?.();
   }
 }

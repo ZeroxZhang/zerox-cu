@@ -32,6 +32,53 @@ import Foundation
         precondition(actionSummary(sequence) == "读取窗口 10 次 · 点击 10 次")
         precondition(actionSummary(["click","read"]) == "点击 → 读取网页")
         precondition(Reasoning.off.title == "极速")
+        let suite = "local.zerox-cu.tests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaultModel = ModelSettings.load(defaults)
+        precondition(defaultModel.model == "deepseek-flash" && defaultModel.issue == nil)
+        precondition(defaultModel.provider.keys?.host == "platform.deepseek.com")
+        let custom = ModelSettings(provider: .custom, customURL: "http://localhost:9011/v1/chat/completions/", customID: "vision/test")
+        precondition(custom.local && custom.issue == nil && custom.endpoint == "http://localhost:9011/v1")
+        precondition(custom.account != defaultModel.account)
+        custom.save(defaults)
+        precondition(ModelSettings.load(defaults).request == custom.request)
+        for raw in ["http://remote.test", "https://a:b@example.org", "file:///tmp", "https://host/v1?key=test", "https://host#test"] {
+            let invalid = ModelSettings(provider: .custom, customURL: raw, customID: "vision-test")
+            precondition(invalid.issue != nil)
+            invalid.save(defaults)
+            precondition(ModelSettings.load(defaults).request == custom.request)
+        }
+        let app = Workspace(model: defaultModel)
+        app.draft = .calculator
+        var diagnostics = EventReader()
+        try diagnostics.accept(Data((#"{"type":"health","node":"v24","sandbox":true,"modelError":"缺少密钥","driverError":"缺少驱动"}"# + "\n").utf8)) { app.check = $0 }
+        precondition(app.reminder == "需要安装 Cua Driver" && !app.environmentOK)
+        app.start()
+        precondition(app.draft.trimmed == Draft.calculator.trimmed && app.panel == .environment && !app.isRunning)
+        app.panel = nil
+        app.check?.driver = "cua-driver 0.76.3"
+        app.check?.accessibility = false
+        precondition(app.requiredIssue?.contains("辅助功能") == true)
+        app.check?.accessibility = true
+        precondition(app.requiredIssue?.contains("API Key") == true)
+        app.check?.modelError = nil
+        app.check?.source = "test"
+        app.check?.recording = false
+        precondition(app.requiredIssue == nil && app.reminder?.contains("屏幕录制") == true)
+        app.check?.recording = true
+        precondition(app.environmentOK)
+        app.check?.apiError = "test failed"
+        precondition(!app.environmentOK && app.requiredIssue != nil)
+        app.check?.apiError = nil
+        let old = Run(.calculator, profile: custom)
+        old.answer = "测试数据"
+        old.state = .success
+        old.reply = "追问"
+        app.selected = old.id
+        app.history = [old]
+        app.followUp(old)
+        precondition(!app.isRunning && app.panel == .model && app.history.first?.id == old.id)
         let scan = Run(.calculator)
         scan.receive(Event(type: "observed", number: 1, calls: ["scroll","get_window_state","click","get_window_state"],
                            elapsed: 1112, images: 1, scanned: 6))
@@ -95,6 +142,6 @@ import Foundation
         try other.accept(Data((packets + #"{"type":"RUN_ERROR","message":"任务已取消"}"# + "\n").utf8)) { failure.receive($0) }
         failure.complete(1)
         precondition(failure.state == .failed && !failure.canContinue && failure.answer == nil)
-        print("图形界面管道、AG-UI 事件、对话、网址和任务状态测试通过")
+        print("图形界面管道、AG-UI 事件、模型、诊断、权限、对话、网址和任务状态测试通过")
     }
 }

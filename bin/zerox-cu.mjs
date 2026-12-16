@@ -2,27 +2,33 @@
 import { parseArgs } from 'node:util';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { clean } from '../src/model.mjs';
-import { withDriver } from '../src/engine.mjs';
-import { Recipes } from '../src/recipes.mjs';
 import { httpUrl } from '../src/browser.mjs';
+import { installDriver } from '../src/installation.mjs';
+import { environmentProfile, modelProfile } from '../src/profile.mjs';
+import pkg from '../package.json' with { type: 'json' };
 
 const help = [
-  'zerox-cu 1.2.0  ·  DeepSeek Flash + Pi Agent + Cua Driver',
+  'zerox-cu ' + pkg.version + '  ·  Pi Agent + Cua Driver',
   '',
   '  zerox-cu web https://www.apple.com.cn "找到最新的 MacBook Pro，查看起售价"',
   '  zerox-cu desktop "打开计算器，计算 1234 × 5678"',
-  '  zerox-cu doctor [--live]     检查本机，--live 另做一次无桌面内容的模型测试',
+  '  zerox-cu setup               安装并验证缺失的 Cua Driver，不覆盖已有应用',
+  '  zerox-cu doctor [--json]     分别检查系统、引擎、驱动、权限和模型配置',
+  '    --live                     测试图片输入和工具调用，不发送桌面内容',
+  '    --request-permissions      让 CuaDriver 请求缺少的系统权限',
   '  zerox-cu tools               查看自动封装的工具',
   '',
+  '  --provider deepseek|openai|custom    默认 DeepSeek V4.1 Flash',
+  '  --base-url URL --model ID    自定义 OpenAI 兼容服务，使用 ZEROX_CU_API_KEY',
+  '  --browser system|isolated    网页默认使用系统浏览器，isolated 使用独立后台窗口',
   '  --thinking off|low|high|max  推理强度，默认 off',
   '  --max-turns N                自动多轮上限，默认 100',
   '  --timeout N                  总超时秒数，默认 1800',
   '  -v, --verbose                输出模型的 run_script 脚本，可能包含输入内容',
   '  -q, --quiet                  只输出最终结果',
   '',
-  '默认 full access，任务内不逐步询问。目标窗口的截图和选取的内容会发送至 DeepSeek 官方 API。',
-  '网页使用系统默认浏览器，可能沿用登录状态。按 Ctrl+C 停止。请只执行你信任的任务。',
+  '只使用后台窗口输入。任务内不逐步询问，任务和目标窗口内容可能发送至所选模型服务。',
+  '默认浏览器可能沿用登录状态或自行到前台。独立窗口不共享登录状态。按 Ctrl+C 停止。',
 ].join('\n');
 
 function positive(s, name, limit) {
@@ -35,54 +41,90 @@ export function parse(argv) {
     help: { type: 'boolean', short: 'h' }, version: { type: 'boolean' },
     verbose: { type: 'boolean', short: 'v' }, quiet: { type: 'boolean', short: 'q' },
     thinking: { type: 'string', default: 'off' }, live: { type: 'boolean' },
+    json: { type: 'boolean' }, 'request-permissions': { type: 'boolean' },
+    provider: { type: 'string' }, model: { type: 'string' }, 'base-url': { type: 'string' },
+    browser: { type: 'string' },
     timeout: { type: 'string', default: '1800' }, 'max-turns': { type: 'string', default: '100' },
   } });
   if (values.version) return { mode: 'version' };
   const [mode, ...rest] = positionals;
   if (!mode || mode === 'help' || values.help) return { mode: 'help' };
-  if (!['web', 'desktop', 'doctor', 'tools'].includes(mode)) throw new Error('未知命令，请查看 zerox-cu --help。');
+  if (!['web', 'desktop', 'doctor', 'tools', 'setup'].includes(mode)) throw new Error('未知命令，请查看 zerox-cu --help。');
   if (!['off', 'low', 'high', 'max'].includes(values.thinking)) throw new Error('--thinking 可选 off、low、high、max。');
-  if (values.live && mode !== 'doctor') throw new Error('--live 仅用于 doctor。');
-  if (['doctor', 'tools'].includes(mode) && rest.length) throw new Error('多余的参数，请查看 zerox-cu --help。');
+  if (values.browser != null && (mode !== 'web' || !['system', 'isolated'].includes(values.browser))) {
+    throw new Error('仅网页任务支持 --browser system 或 --browser isolated。');
+  }
+  if (mode === 'web') values.browser ??= 'system';
+  if ((values.live || values.json || values['request-permissions']) && mode !== 'doctor') {
+    throw new Error('--live、--json 和 --request-permissions 仅用于 doctor。');
+  }
+  if (['doctor', 'tools', 'setup'].includes(mode) && rest.length) throw new Error('多余的参数，请查看 zerox-cu --help。');
   const url = mode === 'web' ? httpUrl(rest.shift()) : undefined;
   const task = rest.join(' ').trim();
   if (['web', 'desktop'].includes(mode) && !task) throw new Error('请输入任务。示例见 zerox-cu --help。');
   return { ...values, mode, url, task, timeout: positive(values.timeout, '--timeout', 86400),
-    maxTurns: positive(values['max-turns'], '--max-turns', 2000) };
+    requestPermissions: values['request-permissions'], maxTurns: positive(values['max-turns'], '--max-turns', 2000) };
 }
 
-function printCheck(info, live) {
-  const ok = v => v ? '已开启' : '未开启';
-  console.log('Node ' + info.node + ' · Pi Agent / CodeMode 1.10.0 · ' + info.driver);
-  console.log('DeepSeek 官方 ' + info.model + ' · 凭据来源 ' + info.source);
+export function cliProfile(opts, env = process.env) {
+  const fallback = environmentProfile(env);
+  const provider = opts.provider ?? (opts['base-url'] ? 'custom' : fallback.provider);
+  const same = provider === fallback.provider;
+  return { provider, model: opts.model ?? (same ? fallback.model : undefined),
+    baseUrl: opts['base-url'] ?? (same ? fallback.baseUrl : undefined) };
+}
+
+function printCheck(info) {
+  const ok = v => v == null ? '无法检查' : v ? '已开启' : '未开启';
+  console.log('macOS ' + (info.macOS || '未知') + ' · ' + info.arch + ' · Node ' + info.node +
+    ' · Pi Agent / CodeMode ' + (info.sandbox ? '沙箱自检通过' : '自检失败'));
+  if (info.helpers) console.log('后台输入、浏览器和读屏辅助程序 · ' + (info.helpers === 'bundled' ? '内置' : 'Swift 源码'));
+  console.log('Cua Driver · ' + (info.driver || '不可用') + (info.driverPath ? ' · ' + info.driverPath : ''));
   console.log('辅助功能 ' + ok(info.accessibility) + ' · 屏幕录制 ' + ok(info.recording));
-  console.log('PTC 自检通过 · 唯一入口 run_script');
-  if (live) console.log('DeepSeek API 实测通过。');
-  if (!info.accessibility || !info.recording) {
-    console.log(info.accessibility ? '未授予屏幕录制权限，桌面和网页任务只能使用辅助功能树。' :
-      '桌面和网页任务都需要辅助功能权限。请在系统设置中为 CuaDriver 开启。');
-    process.exitCode = 2;
+  console.log('模型 ' + (info.model || '未配置') + ' · 凭据来源 ' + (info.source || '未配置'));
+  for (const message of [info.localError, info.driverError, info.modelError, info.apiError]) if (message) console.log(message);
+  if (info.connected) console.log('图片输入和工具调用测试通过。');
+  if (info.accessibility === false || info.recording === false) {
+    console.log('请运行 zerox-cu doctor --request-permissions，或在「系统设置 → 隐私与安全性」中为 CuaDriver 开启缺少的权限。');
+    if (info.accessibility === true) console.log('未开启录屏时只能使用辅助功能树。');
   }
 }
 
 export async function main(argv) {
   const opts = parse(argv);
-  if (opts.mode === 'version') return console.log('zerox-cu 1.2.0');
+  if (opts.mode === 'version') return console.log('zerox-cu ' + pkg.version);
   if (opts.mode === 'help') return console.log(help);
-  if (opts.mode === 'tools') {
-    const recipes = await new Recipes().load();
-    const rows = recipes.list().map(x => x.id + '  ' + x.steps.join(' → ') + ' → 回读');
-    return console.log(rows.join('\n') || '暂无工具。成功执行操作并回读界面后会自动封装。');
-  }
-  const log = msg => { if (!opts.quiet) console.error(clean(msg)); };
   const controller = new AbortController();
   const interrupt = () => controller.abort(new Error('已中止。'));
   process.once('SIGINT', interrupt);
   process.once('SIGTERM', interrupt);
   try {
-    if (opts.mode !== 'doctor') log('zerox-cu · deepseek-flash · ' + opts.mode + ' · PTC · full access · Ctrl+C 停止');
+    if (opts.mode === 'setup') {
+      const result = await installDriver({ signal: controller.signal, progress: console.error });
+      return console.log('Cua Driver ' + result.version + ' 已就绪 · ' + result.path);
+    }
+    if (opts.mode === 'tools') {
+      const { Recipes } = await import('../src/recipes.mjs');
+      const recipes = await new Recipes().load();
+      const rows = recipes.list().map(x => x.id + '  ' + x.steps.join(' → ') + ' → 回读');
+      return console.log(rows.join('\n') || '暂无工具。成功执行操作并回读界面后会自动封装。');
+    }
+    const { withDriver } = await import('../src/engine.mjs');
+    const { clean } = await import('../src/model.mjs');
+    const log = msg => { if (!opts.quiet && !opts.json) console.error(clean(msg)); };
+    opts.profile = cliProfile(opts);
+    if (opts.mode !== 'doctor') {
+      const profile = modelProfile(opts.profile);
+      log('zerox-cu · ' + profile.model + ' · ' + new URL(profile.baseUrl).host + ' · ' + opts.mode + ' · 后台操作 · 完全访问 · Ctrl+C 停止');
+      if (opts.mode === 'web') log(opts.browser === 'isolated' ? '独立后台窗口 · 登录状态与系统浏览器隔离' :
+        '系统默认浏览器 · 可能沿用现有登录状态，打开新窗口时浏览器可能自行切到前台。');
+    }
     const r = await withDriver(opts, { signal: controller.signal, log });
-    if (opts.mode === 'doctor') return printCheck(r, opts.live);
+    if (opts.mode === 'doctor') {
+      const { healthStatus } = await import('../src/health.mjs');
+      process.exitCode = healthStatus(r);
+      return opts.json ? console.log(JSON.stringify(r)) : printCheck(r);
+    }
     log('完成 ' + r.turns + ' 轮 · ' + r.scripts + ' 段脚本 · ' + r.calls + ' 次 Cua 调用 · ' + r.images + ' 张截图');
     console.log(r.answer);
   } finally {
@@ -92,8 +134,12 @@ export async function main(argv) {
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main(process.argv.slice(2)).catch(e => {
-    console.error('zerox-cu · ' + clean(e.message));
+  main(process.argv.slice(2)).catch(async e => {
+    if (e.code === 'ERR_MODULE_NOT_FOUND') console.error('缺少引擎依赖，请在项目根目录运行 bash macos/install.sh 或 npm ci --ignore-scripts。');
+    else {
+      const { clean } = await import('../src/model.mjs').catch(() => ({ clean: () => '请检查参数和安装环境。' }));
+      console.error('zerox-cu · ' + clean(e.message));
+    }
     process.exitCode = 1;
   });
 }

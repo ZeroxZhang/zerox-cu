@@ -3,14 +3,13 @@ import SwiftUI
 struct Inspector: View {
     @ObservedObject var app: Workspace
     let page: Panel
-    @LocalState private var key = ""
-    @LocalState private var replacing = false
 
     var title: String {
         switch page {
         case .environment: return "环境检查"
         case .preferences: return "设置"
         case .tools: return "工具库"
+        case .model: return "模型接入"
         }
     }
     var body: some View {
@@ -18,15 +17,16 @@ struct Inspector: View {
             HStack {
                 Text(title).font(.system(size: 21, weight: .bold))
                 Spacer()
-                Button("完成") { app.panel = nil }.keyboardShortcut(.defaultAction)
+                Button(page == .model ? "取消" : "完成") { app.panel = nil }
             }
             switch page {
             case .preferences: settings
             case .environment: diagnostics
+            case .model: ModelPanel(app: app)
             case .tools: library
             }
         }
-        .frame(width: 475).padding(26)
+        .frame(width: page == .environment || page == .model ? 520 : 475).padding(24)
         .onExitCommand { app.panel = nil }
     }
 
@@ -35,11 +35,11 @@ struct Inspector: View {
             HStack {
                 CircleMark(symbol: "bolt.fill", color: .brand)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("DeepSeek Flash").font(.headline)
-                    Text("DeepSeek 官方 API  ·  deepseek-flash").font(.callout).foregroundStyle(.secondary)
+                    Text(app.model.title).font(.headline).lineLimit(1)
+                    Text(app.model.destination).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
-                Button("环境检查") { app.panel = .environment }
+                Button("模型接入") { app.panel = .model }
             }.frame(maxWidth: .infinity, alignment: .leading).panelStyle(14)
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
@@ -49,7 +49,10 @@ struct Inspector: View {
                         ForEach(Reasoning.allCases) { option in Text(option.title).tag(option) }
                     }.pickerStyle(.segmented).labelsHidden().frame(width: 248)
                 }
-                if app.reasoning == .off || app.reasoning == .low {
+                if app.model.provider == .custom {
+                    Text("自定义模型沿用服务端推理设置。极速和快速模式仍在本机压缩上下文。")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                } else if app.reasoning == .off || app.reasoning == .low {
                     Text(app.reasoning == .off ? "极速模式关闭深度思考，在本机连续识别列表并核对操作结果。" : "快速模式保留轻量推理，在本机连续识别列表。")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
@@ -60,8 +63,8 @@ struct Inspector: View {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "lock.open").foregroundStyle(Color.brand)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("完全访问").font(.headline)
-                    Text("只通过 Pi CodeMode 操作。任务、选取的界面内容和截图会发给 DeepSeek，API 费用由当前账户承担。已执行的操作不会因停止而撤销。")
+                    Text("后台操作 · 完全访问").font(.headline)
+                    Text("操作只发送到指定窗口。后台输入不可用时不会切到前台。任务、选取的界面内容和截图可能发给所选模型服务，API 费用由当前账户承担。停止任务无法撤销已完成的操作。")
                         .foregroundStyle(.secondary).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                 }
             }.padding(.top, 4)
@@ -86,74 +89,106 @@ struct Inspector: View {
 
     var diagnostics: some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(spacing: 14) {
-                line("Node.js", app.check?.node)
-                line("Pi Agent / CodeMode", app.check == nil ? nil : "run_script 已就绪")
-                line("Cua Driver", app.check?.driver?.replacingOccurrences(of: "cua-driver ", with: ""))
-                line("DeepSeek Flash", app.check?.source)
-                line("系统默认浏览器", app.browser.name)
-                Divider()
-                permission("辅助功能", app.check?.accessibility, url: "Privacy_Accessibility")
-                permission("屏幕录制", app.check?.recording, url: "Privacy_ScreenCapture")
-            }.panelStyle(16)
-            if let issue = app.checkFailure {
-                ScrollView { Text(issue).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
-                    .foregroundStyle(.orange).frame(maxHeight: 65)
-            } else if app.check != nil && !app.environmentOK {
-                Text("在系统设置中为 CuaDriver 开启缺少的权限，然后重新检查。没有录屏权限时只读取辅助功能树。")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Group {
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(spacing: 8) {
+                        line("macOS", app.check?.macOS.map { $0 + " · " + (app.check?.arch ?? "") })
+                        line("Node.js", app.check?.node)
+                        line("Pi Agent / CodeMode", app.check?.sandbox.map {
+                            $0 ? (app.check?.helpers == nil ? "沙箱自检通过" : "沙箱和辅助程序就绪") : "自检失败"
+                        })
+                        line("默认浏览器", app.browser.name)
+                        Divider()
+                        HStack {
+                            Text("Cua Driver").fontWeight(.medium)
+                            Spacer()
+                            if let version = app.check?.driver {
+                                Text(version.replacingOccurrences(of: "cua-driver ", with: "")).foregroundStyle(.secondary)
+                            } else if app.check != nil && app.check?.driverPath == nil {
+                                Button("安装 Cua Driver") { app.diagnose(install: true) }
+                                    .buttonStyle(.borderedProminent).disabled(app.testing)
+                                    .help("下载并校验官方通用安装包，安装到 ~/Applications")
+                            }
+                            if let link = URL(string: "https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.76.3") {
+                                Link("官方发布页 ↗", destination: link).tint(.blue)
+                            }
+                        }
+                        if let path = app.check?.driverPath {
+                            HStack {
+                                Text(path).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                Spacer()
+                                Button("在访达中显示") {
+                                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                                }.buttonStyle(.link)
+                            }
+                        } else if app.check != nil {
+                            Text("将下载约 73 MB，验证 SHA-256 和开发者签名后安装到 ~/Applications。")
+                                .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }.panelStyle(12)
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("CuaDriver 的系统权限").font(.headline)
+                            Spacer()
+                            if app.check?.accessibility == false || app.check?.recording == false {
+                                Button("请求权限") {
+                                    app.recheckOnReturn = true
+                                    app.diagnose(prompt: true)
+                                }.disabled(app.testing).help("让 CuaDriver 调用 macOS 授权提示，可能进行本机截图检测")
+                            }
+                        }
+                        permission("辅助功能 · 必需", app.check?.accessibility, url: "Privacy_Accessibility")
+                        permission("屏幕与系统音频录制 · 看图时需要", app.check?.recording, url: "Privacy_ScreenCapture")
+                        if app.check?.driver == nil || app.check?.accessibility != true || app.check?.recording != true {
+                            Text(app.check?.driver == nil ? "驱动启动后才能检查权限。" :
+                                "请在系统设置中勾选 CuaDriver。列表里没有时点「+」添加上方驱动。未开启录屏时仅使用辅助功能树。")
+                                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }.panelStyle(12)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(app.model.title).font(.headline).lineLimit(1)
+                            Spacer()
+                            Button("模型接入") { app.panel = .model }.disabled(app.testing)
+                        }
+                        line(app.model.destination, app.check?.source ?? (app.check != nil ? "未配置" : nil))
+                    }.panelStyle(12)
+                }.padding(1)
+            }.fixedSize(horizontal: false, vertical: true)
+            if !issues.isEmpty {
+                ScrollView {
+                    Text(issues.joined(separator: "\n")).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                }.font(.callout).foregroundStyle(.orange).frame(height: 46)
             }
-            HStack {
+            HStack(spacing: 8) {
                 if app.testing {
                     ProgressView().controlSize(.small)
-                    Text("正在检查…").foregroundStyle(.secondary)
+                    Text(app.checkProgress).lineLimit(2).foregroundStyle(.secondary)
                 } else if app.verified {
-                    Label("API 连接成功", systemImage: "checkmark.circle.fill").foregroundStyle(Color.success)
+                    Label("图片与工具调用通过", systemImage: "checkmark.circle.fill").foregroundStyle(Color.success)
                 } else {
                     Text("本机检查不调用 API").font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("重新检查") { app.diagnose() }.disabled(app.testing)
-                Button("测试 API 连接") { app.diagnose(live: true) }.disabled(app.testing)
-                    .help("向 DeepSeek 发送一条简短的测试消息，不含窗口内容")
-            }
-            Divider()
-            if replacing {
-                HStack {
-                    SecureField("粘贴官方 API Key", text: $key).textFieldStyle(.roundedBorder)
-                    Button("取消") { replacing = false; key = "" }
-                    Button("使用") { setSessionKey(key.trimmingCharacters(in: .whitespacesAndNewlines)) }
-                        .disabled(app.testing || !key.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("sk-"))
-                }
-                Text("仅在本次打开期间使用，退出后恢复原有配置。").font(.callout).foregroundStyle(.secondary)
-            } else {
-                HStack {
-                    Text("测试连接会发送一条不含桌面信息的短消息。").font(.callout).foregroundStyle(.secondary)
-                    Spacer()
-                    if !app.sessionKey.isEmpty {
-                        Button("恢复默认") { setSessionKey("") }.disabled(app.testing)
-                    } else {
-                        Button("临时更换密钥") { replacing = true }.disabled(app.testing)
-                    }
-                }
+                Button("测试 API 连接") { app.diagnose(live: true) }
+                    .disabled(app.testing || app.check?.source == nil || app.keyIssue != nil)
+                    .help("发送纯色测试图和测试指令，不含桌面内容，可能产生少量 API 费用")
             }
         }
     }
 
-    private func setSessionKey(_ value: String) {
-        app.sessionKey = value
-        replacing = false
-        key = ""
-        app.check = nil
-        app.verified = false
-        app.diagnose(live: !value.isEmpty)
+    private var issues: [String] {
+        [app.checkFailure, app.check?.localError, app.check?.driverError, app.keyIssue,
+         app.check?.modelError, app.check?.apiError].compactMap { $0 }
     }
 
     func line(_ label: String, _ value: String?) -> some View {
         HStack {
-            Text(label)
+            Text(label).lineLimit(1).truncationMode(.middle)
             Spacer()
-            Text(value ?? "待检查").foregroundStyle(.secondary)
+            Text(value ?? "待检查").foregroundStyle(.secondary).lineLimit(1)
         }
     }
 
@@ -161,16 +196,14 @@ struct Inspector: View {
         HStack {
             Text(title)
             Spacer()
-            if let enabled = granted {
-                if enabled {
-                    Label("已开启", systemImage: "checkmark.circle.fill").foregroundStyle(Color.success)
-                } else {
-                    Button("前往系统设置") {
-                        if let destination = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + url) {
-                            NSWorkspace.shared.open(destination)
-                        }
+            if granted == true {
+                Label("已开启", systemImage: "checkmark.circle.fill").foregroundStyle(Color.success)
+            } else if granted == false {
+                Button("前往系统设置") {
+                    if let destination = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + url) {
+                        app.recheckOnReturn = NSWorkspace.shared.open(destination)
                     }
-                }
+                }.disabled(app.testing)
             } else { Text("待检查").foregroundStyle(.secondary) }
         }
     }

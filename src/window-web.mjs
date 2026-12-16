@@ -1,21 +1,24 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { httpUrl, waitWindow } from './browser.mjs';
 import { cropPage, defaultBrowser, pageRect } from './system.mjs';
+import { backgroundBundle, backgroundTitle, openBackgroundWindow } from './background-web.mjs';
+import { chromeWindow } from './input.mjs';
 
 const wait = (ms, signal) => delay(ms, undefined, { signal });
 const pause = (signal, ms = 170) => wait(ms, signal);
 const mainWindows = (rows, pid) => (rows || []).filter(w => w.pid === pid && w.layer === 0 && w.window_id != null &&
   w.kind !== 'window_sharing_indicator' && w.bounds?.width > 180 && w.bounds?.height > 120);
-const tabsOf = state => {
+const browserControls = state => {
   const web = new Set();
   return state.elements.filter(x => {
     if (x.role === 'AXWebArea' || x.in_web_content || web.has(x.parent_index)) {
       if (x.element_index != null) web.add(x.element_index);
       return false;
     }
-    return x.subrole === 'AXTabButton' || x.role === 'AXTab';
+    return true;
   });
 };
+const tabsOf = state => browserControls(state).filter(x => x.subrole === 'AXTabButton' || x.role === 'AXTab');
 const selectedTab = state => Math.max(0, tabsOf(state).findIndex(x => x.selected || x.value === '1'));
 const pageOf = state => {
   const roots = state.elements.filter(x => x.role === 'AXWebArea' && /^https?:\/\//i.test(x.url) && x.frame?.w > 40 && x.frame?.h > 40);
@@ -29,16 +32,14 @@ const sameSite = (a, b) => new URL(a).hostname.replace(/^www\./, '') === new URL
 const label = x => String(x.label || x.title || x.description || (x.role === 'AXStaticText' ? x.value : '') || '').replace(/\s+/g, ' ').trim();
 function addressField(state) {
   const page = pageOf(state);
-  const candidates = state.elements.filter(item =>
-    !item.in_web_content && item.subrole !== 'AXSecureTextField' && item.element_token &&
+  // 新建窗口时焦点也可能在起始页或侧栏。只接受唯一、可识别的浏览器地址栏。
+  const candidates = browserControls(state).filter(item =>
+    !item.protected && item.enabled !== false && item.subrole !== 'AXSecureTextField' && item.element_token &&
     /^(AXTextField|AXComboBox|AXSearchField)$/.test(item.role) &&
     (!page || item.frame && item.frame.y + item.frame.h <= page.frame.y + 1));
-  const named = candidates.filter(item => /地址|网址|address|omnibox|location|smart search|urlbar|urlfield|アドレス|搜尋或輸入/i
+  const named = candidates.filter(item => /地址|网址|網址|智能搜索|智慧型搜尋|address|omnibox|location|smart search|urlbar|urlfield|アドレス|搜尋或輸入/i
     .test([label(item), item.automation_id].join(' ')));
   if (named.length === 1) return named[0];
-  const focused = candidates.filter(item => item.focused || item.is_focused);
-  if (focused.length === 1) return focused[0];
-  if (candidates.length === 1 && page && candidates[0].frame?.w > 180) return candidates[0];
 }
 
 const fingerprint = x => JSON.stringify([x.role, label(x), x.url, x.automation_id]);
@@ -96,8 +97,11 @@ export function describePage(state, page, options, generation) {
 
 // 适配网页操作到已有系统浏览器的专用窗口。所有与应用的交互仍然由传入的 CodeMode 调用完成。
 export class WebWindow {
-  constructor({ resolve = defaultBrowser, crop = cropPage, canSee = true, fast = false, resume, emit } = {}) {
+  constructor({ resolve = defaultBrowser, crop = cropPage, canSee = true, fast = false, resume, emit,
+    isolated = false, launch = openBackgroundWindow } = {}) {
     this.resolve = resolve;
+    this.isolated = isolated;
+    this.launch = launch;
     this.crop = crop;
     this.canSee = canSee;
     this.fast = fast;
@@ -114,7 +118,11 @@ export class WebWindow {
       timeout_ms: 2500, include_screenshot: !!shot && this.canSee, ...(shot && this.canSee &&
       { max_image_dimension: 1600, screenshot_format: 'png' }) });
     if (!Array.isArray(data?.elements) || data.pid !== this.w.pid || data.window_id !== this.w.window_id) {
-      throw new Error('无法验证任务窗口，请检查默认浏览器是否仍在运行。');
+      throw new Error('无法验证任务窗口，请检查浏览器窗口是否仍在运行。');
+    }
+    if (this.isolated && (data.window_title !== backgroundTitle ||
+        !browserControls(data).some(x => x.role === 'AXTextField' && x.automation_id === 'zerox-cu.address'))) {
+      throw new Error('无法核对独立后台窗口，未继续操作。');
     }
     return { state: data, frame };
   }
@@ -124,20 +132,45 @@ export class WebWindow {
     return mainWindows(data.windows, pid);
   }
 
+  get chrome() { return this.browser?.bundle.toLowerCase() === 'com.google.chrome'; }
+
+  async newWindow(url, pid, before, call, signal) {
+    // Chrome 的启动请求会转交已有实例，返回的进程可能马上退出。只接收原进程唯一新增的窗口。
+    if (this.chrome) await call('launch_app', chromeWindow(url));
+    else {
+      const origin = before.sort((a,b) => Number(b.is_on_screen) - Number(a.is_on_screen) || (b.z_index ?? 0) - (a.z_index ?? 0))[0];
+      await call('hotkey', { pid, window_id: origin.window_id, keys: ['cmd', 'n'], delivery_mode: 'background' });
+    }
+    for (let n = 0; n < 18; n++) {
+      await wait(this.fast ? [35, 85, 160][n] ?? 235 : n ? 200 : 350, signal);
+      const added = (await this.windows(pid, call)).filter(w =>
+        (w.is_on_screen !== false || w.z_index != null) && !before.some(old => old.window_id === w.window_id));
+      if (added.length > 1) throw new Error('有多个新窗口，无法确认任务归属，已停止。');
+      if (added.length === 1) return { pid, window_id: added[0].window_id };
+    }
+    throw new Error('默认浏览器没有创建可验证的任务窗口。已保留原有页面。');
+  }
+
   async open(url, call, signal) {
     if (this.opened) return this.target();
-    if (this.attempted) throw new Error('本次已尝试打开默认浏览器。请勿重复创建窗口，请检查任务页面。');
+    if (this.attempted) throw new Error('本次已尝试打开浏览器。请勿重复创建窗口，请检查任务页面。');
     this.attempted = true;
-    const browser = await this.resolve(url, signal);
+    if (this.resume && (this.resume.bundle === backgroundBundle) !== this.isolated) {
+      throw new Error('不能在不同浏览器模式之间转移对话，请新建任务。');
+    }
+    const browser = this.isolated ?
+      { name: '独立后台窗口', bundle: backgroundBundle, pids: this.resume ? [this.resume.pid] : [] } :
+      await this.resolve(url, signal);
     this.browser = browser;
-    this.emit?.({ type: 'browser', name: browser.name, bundle: browser.bundle });
+    if (!this.isolated) this.emit?.({ type: 'browser', name: browser.name, bundle: browser.bundle });
     if (browser.pids.length > 1) throw new Error('存在多个默认浏览器进程，无法唯一绑定。请保留目标实例后重试。');
     const pid = browser.pids[0];
     const before = pid ? await this.windows(pid, call) : [];
     if (this.resume) {
       const last = this.resume;
-      if (last.bundle !== browser.bundle || last.pid !== pid || !before.some(w => w.window_id === last.window_id)) {
-        throw new Error('上次的默认浏览器窗口已关闭或默认浏览器已更换。请从「新建任务」重新开始。');
+      if (last.bundle !== browser.bundle || last.pid !== pid ||
+          !before.some(w => w.window_id === last.window_id && (!this.isolated || w.title === backgroundTitle))) {
+        throw new Error('上次的浏览器窗口已关闭或浏览器已更换。请从「新建任务」重新开始。');
       }
       this.w = { pid, window_id: last.window_id };
       const { state } = await this.state(call);
@@ -148,24 +181,18 @@ export class WebWindow {
       this.location = root.url;
       this.tab = last.tab;
       this.tabCount = last.tabCount;
-    } else if (before.length) {
-      const origin = before.sort((a,b) => Number(b.is_on_screen) - Number(a.is_on_screen) || (b.z_index ?? 0) - (a.z_index ?? 0))[0];
+    } else if (this.isolated) {
+      this.w = await this.launch(url, signal);
+      this.initial = this.expected = url;
+    } else if (before.length || (pid && this.chrome)) {
       // 新建本进程内的一扇任务窗口，绝不读取原窗口的树或图片，也不接管原来的标签。
-      await call('hotkey', { pid, window_id: origin.window_id, keys: ['cmd', 'n'] });
-      for (let n = 0; n < 18; n++) {
-        await wait(this.fast ? [35, 85, 160][n] ?? 235 : n ? 200 : 350, signal);
-        const added = (await this.windows(pid, call)).filter(w =>
-          (w.is_on_screen !== false || w.z_index != null) && !before.some(old => old.window_id === w.window_id));
-        if (added.length > 1) throw new Error('有多个新窗口，无法确认任务归属，已停止。');
-        if (added.length === 1) {
-          this.w = { pid, window_id: added[0].window_id };
-          break;
-        }
+      this.w = await this.newWindow(url, pid, before, call, signal);
+      if (this.chrome) this.initial = this.expected = url;
+      else {
+        const { state } = await this.state(call, false, 400);
+        if (tabsOf(state).length > 1) throw new Error('新窗口包含多个标签，无法安全定位任务。');
+        await this.navigate(url, call, signal);
       }
-      if (!this.w) throw new Error('默认浏览器没有创建可验证的任务窗口。已保留原有页面。');
-      const { state } = await this.state(call, false, 400);
-      if (tabsOf(state).length > 1) throw new Error('新窗口包含多个标签，无法安全定位任务。');
-      await this.navigate(url, call, signal);
     } else {
       const { data } = await call('launch_app', { bundle_id: browser.bundle, urls: [url] });
       if (!data.pid || data.bundle_id?.toLowerCase() !== browser.bundle.toLowerCase()) throw new Error('系统默认浏览器启动后身份不匹配。');
@@ -179,6 +206,7 @@ export class WebWindow {
       this.initial = url;
       this.expected = url;
     }
+    if (this.isolated) this.emit?.({ type: 'browser', name: browser.name, bundle: browser.bundle, pid: this.w.pid });
     this.opened = true;
     return this.target();
   }
@@ -187,10 +215,8 @@ export class WebWindow {
 
   async navigate(url, call, signal) {
     const address = httpUrl(url);
-    const w = { ...this.w, delivery_mode: 'foreground' };
-    await call('hotkey', { ...w, keys: ['cmd', 'l'] });
-    await pause(signal, this.fast ? 35 : 100);
-    // 某些浏览器在恢复前台时会取消 ⌘L 的选区。直接替换已确认的地址栏，避免将两个 URL 拼接。
+    const w = { ...this.w, delivery_mode: 'background' };
+    // 不使用 ⌘L。直接操作已确认的地址栏，并用回读后的新 token 提交。
     let before = (await this.state(call, false, 500)).state;
     if (this.fast && !addressField(before) && selectedTab(before) === this.tab && tabsOf(before).length <= this.tabCount) {
       await pause(signal, 85);
@@ -202,17 +228,23 @@ export class WebWindow {
     }
     await call('set_value', { ...this.w, element_token: field.element_token, value: address });
     if (!this.fast) await pause(signal, 120);
-    let ok = false;
+    let verified;
     for (let n = 0; n < 4; n++) {
       const { state } = await this.state(call, false, 500);
       if (selectedTab(state) !== this.tab || tabsOf(state).length > this.tabCount) break;
       const current = addressField(state);
-      try { ok = !!current && new URL(current.value).href === address; } catch { ok = false; }
-      if (ok) break;
+      try {
+        if (current && new URL(current.value).href === address) {
+          verified = this.isolated ? browserControls(state).find(x => x.role === 'AXButton' &&
+            x.automation_id === 'zerox-cu.go' && x.enabled !== false)?.element_token : current.element_token;
+          break;
+        }
+      } catch { /* 地址可能仍在加载。 */ }
       if (n < 3) await pause(signal, 120);
     }
-    if (!ok) throw new Error('无法确认默认浏览器地址栏中的网址，未按回车。请检查任务窗口。');
-    await call('press_key', { ...w, key: 'return' });
+    if (!verified) throw new Error('无法确认地址栏中的网址，未按回车。请检查任务窗口。');
+    if (this.isolated) await call('click', { ...w, element_token: verified });
+    else await call('press_key', { ...w, element_token: verified, key: 'return' });
     this.priorAddress = this.location;
     this.expected = address;
     this.rect = undefined;
@@ -241,6 +273,7 @@ export class WebWindow {
 
   commitRead(lease) {
     this.lease = lease;
+    this.openingChrome = false;
     this.expected = this.priorAddress = this.initial = this.following = undefined;
   }
 
@@ -296,7 +329,27 @@ export class WebWindow {
       return { tabs, target: this.target() };
     }
     if (name === 'browser_navigate') {
-      await this.navigate(args.url, call, signal);
+      if (this.chrome) {
+        // 优先通过当前页确实存在的链接导航。Chrome 的地址栏快捷键和回车可能抢走前台。
+        const address = httpUrl(args.url);
+        const links = contentOf(state, page).filter(x => x.role === 'AXLink' && x.url === address &&
+          x.element_token && x.enabled !== false);
+        if (links.length) {
+          await call('click', { ...w, element_token: links[0].element_token });
+          this.following = Date.now() + 15000;
+        } else {
+          if (this.openingChrome) throw new Error('已尝试打开新窗口，请先核对上一次操作。');
+          this.openingChrome = true;
+          this.w = await this.newWindow(address, w.pid, await this.windows(w.pid, call), call, signal);
+          this.tab = 0;
+          this.tabCount = 1;
+          this.initial = address;
+        }
+        this.priorAddress = this.location;
+        this.expected = address;
+        this.rect = undefined;
+        this.refs.clear();
+      } else await this.navigate(args.url, call, signal);
       return { status: 'navigated', url: args.url };
     }
     const pos = {};
@@ -320,7 +373,7 @@ export class WebWindow {
     }
     this.rect = undefined;
     this.refs.clear();
-    const delivery_mode = args.delivery_mode || 'background';
+    const delivery_mode = 'background';
     if (name === 'browser_click') {
       await call('click', { ...w, ...pos, delivery_mode });
       this.following = Date.now() + 15000;
@@ -338,7 +391,7 @@ export class WebWindow {
           x >= rect.left + rect.width || y >= rect.top + rect.height) throw new Error('控件不在当前可见区域，请先滚动。');
       await call('move_cursor', { target: { ...w, kind: 'window' }, x, y });
     } else if (name === 'browser_type' && pos.element_token && typeof args.text === 'string') {
-      const key = { ...w, ...pos, delivery_mode: 'foreground' };
+      const key = { ...w, ...pos, delivery_mode };
       await call('click', key);
       if (args.replace) await call('hotkey', { ...key, keys: ['cmd', 'a'] });
       const submit = args.text.endsWith('\n');

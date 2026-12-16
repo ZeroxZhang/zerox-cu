@@ -19,6 +19,13 @@ test('界面把任务原样作为数据传递，不允许任务选项越界或�
   assert.equal(requestOptions({ mode: 'web', url: 'https://www.apple.com.cn', task: '价格' }).url, 'https://www.apple.com.cn/');
 });
 
+test('网页默认选择系统浏览器，只有明确选择独立窗口才使用 WebKit', () => {
+  const request = { mode: 'web', url: 'https://example.org', task: '--browser isolated' };
+  assert.equal(requestOptions(request).browser, 'system');
+  assert.equal(requestOptions({ ...request, browser: 'isolated' }).browser, 'isolated');
+  assert.throws(() => requestOptions({ ...request, browser: 'other' }), /--browser/);
+});
+
 test('界面只接收执行进度、经过筛选的截图和结果，不输出脚本、AX 树、密钥或底层数据', async () => {
   const events = [];
   await dispatch({ mode: 'desktop', key: 'sk-fake00000000', task: '打开应用' }, new AbortController().signal,

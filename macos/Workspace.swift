@@ -8,10 +8,15 @@ enum Mode: String, CaseIterable, Identifiable {
     var symbol: String { self == .desktop ? "macwindow" : "globe" }
 }
 
+enum WebMode: String {
+    case system, isolated
+}
+
 struct Draft {
     var mode: Mode = .desktop
     var url = ""
     var task = ""
+    var browser = WebMode.system
     static let calculator = Draft(task: "打开计算器，计算 1234 × 5678")
     static let apple = Draft(mode: .web, url: "https://www.apple.com.cn", task: "找到最新的 MacBook Pro，查看起售价")
     var trimmed: String { task.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -30,7 +35,7 @@ struct Draft {
 }
 
 enum Panel: String, Identifiable {
-    case environment, tools, preferences
+    case environment, tools, preferences, model
     var id: Self { self }
 }
 
@@ -57,7 +62,7 @@ enum Outcome {
 let actions = [
     "launch_app": "打开应用", "list_apps": "查找应用", "list_windows": "定位窗口",
     "get_window_state": "读取窗口", "click": "点击", "double_click": "双击", "right_click": "右键点击",
-    "scroll": "滚动", "move_cursor": "移动指针", "drag": "拖动", "press_key": "按键",
+    "scroll": "滚动", "move_cursor": "移动虚拟指针", "drag": "拖动", "press_key": "按键",
     "hotkey": "组合键", "type_text": "输入文字", "set_value": "填写内容", "invoke_menu": "选择菜单",
     "run_steps": "连续操作", "verify_state": "验证界面", "bring_to_front": "切换窗口", "set_window_frame": "调整窗口",
     "zoom": "放大检查", "get_screen_size": "读取屏幕尺寸", "get_guide": "读取操作说明", "get_cursor_position": "定位指针",
@@ -124,6 +129,7 @@ struct PreviewFrame: Identifiable {
 final class Run: ObservableObject, Identifiable {
     let id = UUID()
     let draft: Draft
+    let profile: ModelSettings
     var thread = UUID()
     var past: [Exchange] = []
     var lease: WebLease?
@@ -133,6 +139,7 @@ final class Run: ObservableObject, Identifiable {
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
     @Published var browserName: String?
+    @Published var browserPID: Int?
     @Published var reply = ""
     @Published var frames = [PreviewFrame]()
     let started = Date()
@@ -149,7 +156,10 @@ final class Run: ObservableObject, Identifiable {
     @Published var turns = 0
     private var pendingActions = [String]()
 
-    init(_ draft: Draft) { self.draft = draft }
+    init(_ draft: Draft, profile: ModelSettings = ModelSettings()) {
+        self.draft = draft
+        self.profile = profile
+    }
 
     var requestBody: [String: Any] {
         var messages = [[String: String]]()
@@ -172,7 +182,9 @@ final class Run: ObservableObject, Identifiable {
         if state == .stopping && event.type != "result" { return }
         switch event.type {
         case "phase": phase = event.message ?? phase
-        case "browser": browserName = event.name
+        case "browser":
+            browserName = event.name
+            if draft.browser == .isolated, let pid = event.pid { browserPID = pid }
         case "step":
             steps = event.number ?? steps
             phase = "正在执行第 \(steps) 步"
@@ -204,7 +216,7 @@ final class Run: ObservableObject, Identifiable {
             }
             history.append(Record(number: event.number, text: title, details: detail, failed: failed,
                                   page: event.pageTitle, actions: title == raw ? nil : raw))
-            phase = failed ? "正在检查上一步的结果" : "DeepSeek 正在核对结果"
+            phase = failed ? "正在检查上一步的结果" : "模型正在核对结果"
         case "plan": plan = event.steps ?? []
         case "notice":
             if let text = event.message { history.append(Record(text: text)) }
@@ -247,9 +259,14 @@ final class Workspace: ObservableObject {
     @Published var check: Event?
     @Published var checkFailure: String?
     @Published var testing = false
+    @Published var checkProgress = ""
     @Published var verified = false
     @Published var recipes = [Recipe]()
-    @Published var sessionKey = ""
+    @Published private(set) var model: ModelSettings
+    @Published private(set) var sessionKey = ""
+    @Published private(set) var usingSavedKey = false
+    @Published private(set) var keyIssue: String?
+    var recheckOnReturn = false
     @Published var reasoning = Reasoning(rawValue: UserDefaults.standard.string(forKey: "reasoning") ?? "") ?? .off {
         didSet { UserDefaults.standard.set(reasoning.rawValue, forKey: "reasoning") }
     }
@@ -262,26 +279,86 @@ final class Workspace: ObservableObject {
     private var pipe: EnginePipe?
     private var inspector: EnginePipe?
     var onIdle: (() -> Void)?
+    init(model: ModelSettings = ModelSettings.load()) { self.model = model }
     var viewing: Run? { history.first { $0.id == selected } }
     var isRunning: Bool { active != nil }
-    var environmentOK: Bool { check?.accessibility == true && check?.recording == true && checkFailure == nil }
+    var requiredIssue: String? {
+        if let error = checkFailure { return error }
+        guard let check else { return "请先检查运行环境" }
+        if let error = check.localError { return error }
+        if check.sandbox != true { return "请检查内置引擎" }
+        if check.driver == nil { return check.driverPath == nil ? "需要安装 Cua Driver" : "请检查 Cua Driver" }
+        if check.accessibility != true { return "请为 CuaDriver 开启辅助功能" }
+        if let keyIssue { return keyIssue }
+        if check.modelError != nil || check.source == nil { return "请配置模型和 API Key" }
+        if check.apiError != nil { return "模型测试未通过，请检查配置" }
+        return nil
+    }
+    var reminder: String? {
+        if testing { return nil }
+        return requiredIssue ?? (check?.recording == true ? nil : "屏幕录制未开启，目前只能读取辅助功能树")
+    }
+    var environmentOK: Bool { !testing && reminder == nil }
     var canStart: Bool {
-        !isRunning && !draft.trimmed.isEmpty && draft.trimmed.utf16.count <= 32000 && (draft.mode == .desktop || draft.address != nil)
+        guard !isRunning, !testing else { return false }
+        if requiredIssue != nil { return true }
+        return !draft.trimmed.isEmpty && draft.trimmed.utf16.count <= 32000 && (draft.mode == .desktop || draft.address != nil)
     }
 
-    func diagnose(live: Bool = false) {
-        guard !testing else { return }
+    func loadKey() {
+        do {
+            sessionKey = try ModelKeys.read(model.account)
+            usingSavedKey = !sessionKey.isEmpty
+            keyIssue = nil
+        } catch {
+            sessionKey = ""
+            usingSavedKey = false
+            keyIssue = "无法读取钥匙串，请在「模型接入」中重新输入密钥。"
+        }
+    }
+
+    func applyModel(_ next: ModelSettings, key: String, remember: Bool, clear: Bool, live: Bool) throws {
+        guard !testing, !isRunning, next.issue == nil else { return }
+        let changed = next.account != model.account
+        let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clear && ModelKeys.saved(next.account) { try ModelKeys.remove(next.account) }
+        if remember && !value.isEmpty { try ModelKeys.write(value, account: next.account) }
+        next.save()
+        model = ModelSettings.load()
+        if !value.isEmpty {
+            sessionKey = value
+            usingSavedKey = remember
+            keyIssue = nil
+        } else if changed || clear || keyIssue != nil { loadKey() }
+        verified = false
+        check = nil
+        panel = .environment
+        diagnose(live: live)
+    }
+
+    private var modelRequest: [String: Any] {
+        ["profile": model.request, "key": sessionKey, "saved": usingSavedKey]
+    }
+
+    func diagnose(live: Bool = false, install: Bool = false, prompt: Bool = false) {
+        guard !testing, !isRunning else { return }
         browser = .resolve(draft.address)
         let tester = EnginePipe()
         inspector = tester
         testing = true
+        checkProgress = install ? "正在准备安装" : prompt ? "请确认系统权限" : live ? "正在检查环境并测试模型" : "正在检查环境"
         checkFailure = nil
-        if live { verified = false }
+        verified = false
+        var request = modelRequest
+        request["mode"] = install ? "setup" : "doctor"
+        request["live"] = live
+        request["requestPermissions"] = prompt
         do {
-            try tester.start(["mode":"doctor", "live":live, "key":sessionKey], event: { [weak self] event in
+            try tester.start(request, event: { [weak self] event in
                 guard let self else { return }
                 switch event.type {
                 case "health": self.check = event
+                case "phase": self.checkProgress = event.message ?? self.checkProgress
                 case "connected": self.verified = true
                 case "recipes": self.recipes = event.items ?? []
                 case "error": self.checkFailure = event.message
@@ -292,6 +369,10 @@ final class Workspace: ObservableObject {
                 if code != 0 && self.checkFailure == nil { self.checkFailure = "未能启动本地引擎，请检查安装。" }
                 self.testing = false
                 self.inspector = nil
+                if self.recheckOnReturn && NSApp.isActive && self.panel == .environment {
+                    self.recheckOnReturn = false
+                    self.diagnose()
+                }
             })
         } catch {
             testing = false
@@ -311,20 +392,24 @@ final class Workspace: ObservableObject {
         guard panel == nil, !isRunning else { return }
         if let prior = viewing { followUp(prior); return }
         guard canStart else { return }
-        let run = Run(draft)
+        guard requiredIssue == nil else { panel = .environment; return }
+        let run = Run(draft, profile: model)
         draft = Draft()
         execute(run)
     }
 
     func followUp(_ prior: Run) {
         let text = prior.reply.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard prior.id == selected, !isRunning, panel == nil, prior.canContinue,
+        guard prior.id == selected, !isRunning, !testing, panel == nil, prior.canContinue,
               !text.isEmpty, text.utf16.count <= 32000, let answer = prior.answer else { return }
-        let run = Run(Draft(mode: prior.draft.mode, url: prior.draft.url, task: text))
+        guard prior.profile.account == model.account else { panel = .model; return }
+        guard requiredIssue == nil else { panel = .environment; return }
+        let run = Run(Draft(mode: prior.draft.mode, url: prior.draft.url, task: text, browser: prior.draft.browser), profile: model)
         run.past = prior.past + [Exchange(id: prior.id, request: prior.draft.trimmed, response: answer)]
         run.thread = prior.thread
         run.lease = prior.lease
         run.browserName = prior.browserName
+        run.browserPID = prior.browserPID
         history.removeAll { $0.id == prior.id }
         execute(run)
     }
@@ -335,9 +420,13 @@ final class Workspace: ObservableObject {
         if history.count > 20 { history.removeLast() }
         selected = run.id
         active = run.id
-        var request: [String: Any] = ["mode": run.draft.mode.rawValue, "run": run.requestBody,
-            "thinking": reasoning.rawValue, "maxTurns": maxTurns, "timeout": minutes * 60, "key": sessionKey]
-        if run.draft.mode == .web { request["url"] = run.draft.address?.absoluteString }
+        var request = modelRequest
+        request.merge(["mode": run.draft.mode.rawValue, "run": run.requestBody,
+            "thinking": reasoning.rawValue, "maxTurns": maxTurns, "timeout": minutes * 60]) { _, value in value }
+        if run.draft.mode == .web {
+            request["url"] = run.draft.address?.absoluteString
+            request["browser"] = run.draft.browser.rawValue
+        }
         let engine = EnginePipe()
         pipe = engine
         do {

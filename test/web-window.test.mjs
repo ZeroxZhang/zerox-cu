@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { CodeMode } from '../src/codemode.mjs';
 import { WebWindow, describePage } from '../src/window-web.mjs';
 import { browserLaunch, pageRect } from '../src/system.mjs';
+import { backgroundBundle, backgroundTitle } from '../src/background-web.mjs';
 
 const url = 'https://www.example.org/';
 const pid = 100;
@@ -36,7 +37,7 @@ function scene(href = url, address = href, id = 's00000001') {
   };
 }
 
-function fixture({ running = true, prior, resolve, crop, edit, extra = [], fast = false } = {}) {
+function fixture({ running = true, prior, resolve, crop, edit, extra = [], fast = false, isolated = false, launch } = {}) {
   const calls = [], events = [];
   let created = !!prior, address = created ? url : '', href = created ? url : 'about:blank', serial = 0;
   const driver = {
@@ -48,7 +49,7 @@ function fixture({ running = true, prior, resolve, crop, edit, extra = [], fast 
       switch (name) {
         case 'launch_app':
           created = true;
-          href = address = args.urls?.[0] || url;
+          href = address = args.urls?.[0] || args.additional_arguments?.[1] || url;
           data = { pid, bundle_id: browser.bundle, windows: [win(22), ...extra] };
           break;
         case 'list_windows':
@@ -67,7 +68,7 @@ function fixture({ running = true, prior, resolve, crop, edit, extra = [], fast 
       return { structuredContent: data, content };
     },
   };
-  const options = { resolve: resolve || (async () => ({ ...browser, pids: running ? [pid] : [] })),
+  const options = { isolated, launch, resolve: resolve || (async () => ({ ...browser, pids: running ? [pid] : [] })),
     crop: crop || (async (_frame, _state, rect) => {
       assert.deepEqual([rect.left, rect.top, rect.width, rect.height], [200, 70, 1400, 805]);
       return { type: 'image', mimeType: 'image/jpeg', data: 'PAGE' };
@@ -90,6 +91,10 @@ test('网页任务只在已运行的默认浏览器内新建一个任务窗口�
   assert.equal(calls.filter(c => c.keys?.[1] === 'n').length, 1);
   assert.deepEqual(calls.filter(c => c.window_id === 11).map(c => c.keys), [['cmd', 'n']]);
   assert.deepEqual(calls.filter(c => c.name === 'set_value').map(c => c.value), [url]);
+  assert.ok(!calls.some(c => c.keys?.[1] === 'l'));
+  const submit = calls.find(c => c.name === 'press_key');
+  assert.match(submit.element_token, /^s\d+:2$/);
+  assert.notEqual(submit.element_token, calls.find(c => c.name === 'set_value').element_token);
   assert.equal(events.filter(e => e.type === 'browser').at(-1).name, 'Safari');
   assert.deepEqual(events.at(-1).operations, ['open']);
   assert.deepEqual(rt.webWindow.lease, resume);
@@ -98,6 +103,44 @@ test('网页任务只在已运行的默认浏览器内新建一个任务窗口�
   assert.equal(click.isError, false, click.content[0].text);
   const at = calls.find(c => c.name === 'click');
   assert.deepEqual([at.pid, at.window_id, at.x, at.y], [100, 22, 220, 101]);
+  assert.ok(calls.filter(c => ['click', 'hotkey', 'press_key'].includes(c.name)).every(c => c.delivery_mode === 'background'));
+  assert.ok(!calls.some(c => c.name === 'bring_to_front'));
+});
+
+test('Chrome 使用受信任的新窗口请求，按原进程新增窗口绑定，优先点击页面内的真实链接', async () => {
+  const chrome = { name: 'Chrome', bundle: 'com.google.Chrome', pids: [pid] };
+  const { rt, calls } = fixture({ resolve: async () => chrome, fast: true });
+  const r = await rt.execute('return await web.open()');
+  assert.equal(r.isError, false, r.content[0].text);
+  assert.deepEqual(calls.find(c => c.name === 'launch_app'), { name: 'launch_app', bundle_id: chrome.bundle,
+    creates_new_application_instance: true, additional_arguments: ['--new-window', url] });
+  assert.deepEqual(rt.webWindow.lease, { ...resume, bundle: chrome.bundle });
+  assert.equal((await rt.execute('return web.go("/product")')).isError, false);
+  assert.equal(calls.at(-1).name, 'click');
+  assert.equal(calls.at(-1).window_id, 22);
+  assert.ok(!calls.some(c => ['hotkey', 'press_key', 'set_value'].includes(c.name)));
+  assert.equal(calls.filter(c => c.name === 'launch_app').length, 1);
+});
+
+test('独立窗口无需解析或启动系统浏览器，必须核对窗口身份，不允许跨模式复用上下文', async () => {
+  const options = { isolated: true, fast: true, resolve: () => assert.fail('不可转交系统浏览器'),
+    launch: async address => { assert.equal(address, url); return { pid, window_id: 22 }; },
+    edit: state => {
+      state.window_title = backgroundTitle;
+      state.elements[0].automation_id = 'zerox-cu.address';
+      state.elements[3].url = url;
+    } };
+  const { rt, calls, events } = fixture(options);
+  const r = await rt.execute('return await web.open()');
+  assert.equal(r.isError, false, r.content[0].text);
+  assert.ok(calls.every(c => c.name === 'get_window_state' && c.window_id === 22));
+  assert.deepEqual(rt.webWindow.lease, { ...resume, bundle: backgroundBundle });
+  assert.equal(events.find(e => e.type === 'browser').pid, pid);
+  for (const changed of [{ ...options, prior: resume }, { prior: rt.webWindow.lease }, { ...options, edit: () => {} }]) {
+    const f = fixture(changed);
+    assert.equal((await f.rt.execute('return web.open()')).isError, true);
+    assert.ok(f.calls.every(c => c.name === 'get_window_state'));
+  }
 });
 
 test('浏览器未运行时仅启动系统选定的应用，多个恢复窗口时不猜测任务归属', async () => {
@@ -176,6 +219,35 @@ test('系统默认浏览器的地址栏无法验证时不按回车，也不反�
   assert.equal((await f.rt.execute('return web.open()')).isError, true);
   assert.equal(f.calls.filter(c => c.keys?.[1] === 'n').length, 1);
   assert.ok(!f.calls.some(c => ['press_key','launch_app'].includes(c.name)));
+});
+
+test('启动页内同名字段、获得焦点的侧栏和不唯一的地址栏都不会收到输入', async () => {
+  for (const edit of [
+    data => { Object.assign(data.elements[0], { label: '搜索书签', focused: true }); },
+    data => { data.elements.push({ ...data.elements[0], focused: true }); },
+    data => {
+      const field = data.elements.shift();
+      data.elements.push({ ...field, parent_index: 6, focused: true });
+    },
+  ]) {
+    const f = fixture({ edit, fast: true });
+    const result = await f.rt.execute('return web.open()');
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /未输入网址/);
+    assert.ok(!f.calls.some(c => ['set_value', 'press_key', 'type_text'].includes(c.name)));
+  }
+});
+
+test('网页表单的点击、全选、输入和回车都走精确窗口的后台路径', async () => {
+  const { rt, calls } = fixture({ prior: resume, edit: state => {
+    state.elements[5].role = 'AXTextField';
+    state.elements[5].label = '探针输入框';
+  } });
+  const result = await rt.execute('const s=await web.open();return await web.type({ref:s.actions[0].split(" ")[0],text:"test\\n"})');
+  assert.equal(result.isError, false, result.content[0].text);
+  const writes = calls.filter(c => !['get_window_state','list_windows'].includes(c.name));
+  assert.deepEqual(writes.map(c => c.name), ['click','hotkey','type_text','press_key']);
+  assert.ok(writes.every(c => c.delivery_mode === 'background' && c.pid === pid && c.window_id === 22 && c.element_token));
 });
 
 test('核验期间允许页面从旧内容过渡到新内容，读取稳定后会锁定网址', async () => {

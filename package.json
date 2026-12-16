@@ -1,6 +1,6 @@
 {
   "name": "zerox-cu",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "license": "MIT",
   "repository": {
@@ -8,7 +8,7 @@
     "url": "git+https://github.com/ZeroxZhang/zerox-cu.git"
   },
   "type": "module",
-  "description": "Drive macOS windows and the web with Pi, DeepSeek Flash and Cua Driver.",
+  "description": "Automate macOS windows in the background with Pi, vision models and Cua Driver.",
   "bin": {
     "zerox-cu": "./bin/zerox-cu.mjs"
   },
@@ -18,7 +18,9 @@
   "scripts": {
     "start": "node bin/zerox-cu.mjs",
     "test": "node --test",
-    "doctor": "node bin/zerox-cu.mjs doctor"
+    "doctor": "node bin/zerox-cu.mjs doctor",
+    "test:macos": "bash macos/tests/run.sh",
+    "setup": "bash macos/install.sh"
   },
   "dependencies": {
     "@ag-ui/core": "1.0.5",

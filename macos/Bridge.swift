@@ -16,6 +16,7 @@ struct WebLease: Decodable {
 
 struct Event: Decodable {
     let type: String
+    var pid: Int?
     var message: String?
     var name: String?
     var number: Int?
@@ -31,6 +32,9 @@ struct Event: Decodable {
     var turns: Int?
     var model: String?
     var source: String?
+    var macOS, arch, driverPath, helpers: String?
+    var sandbox: Bool?
+    var localError, driverError, modelError, apiError: String?
     var driver: String?
     var node: String?
     var accessibility: Bool?
@@ -128,7 +132,12 @@ final class EnginePipe {
         process.executableURL = contents.appendingPathComponent("Helpers/node")
         process.arguments = [engine.appendingPathComponent("bin/gui.mjs").path]
         process.currentDirectoryURL = engine
-        let allowed = ["HOME","USER","LOGNAME","TMPDIR","LANG","LC_ALL","__CF_USER_TEXT_ENCODING","DEEPSEEK_API_KEY"]
+        var allowed = ["HOME","USER","LOGNAME","TMPDIR","LANG","LC_ALL","__CF_USER_TEXT_ENCODING"]
+        // GUI 自定义地址只使用用户在当前服务中主动提供的密钥。
+        if let profile = request["profile"] as? [String: String] {
+            if profile["provider"] == "deepseek" { allowed.append("DEEPSEEK_API_KEY") }
+            if profile["provider"] == "openai" { allowed.append("OPENAI_API_KEY") }
+        }
         var env = ProcessInfo.processInfo.environment.filter { allowed.contains($0.key) }
         env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
         env["HOME"] = FileManager.default.homeDirectoryForCurrentUser.path

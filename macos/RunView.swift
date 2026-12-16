@@ -41,14 +41,20 @@ struct RunView: View {
 
     private var bar: some View {
         HStack(spacing: 9) {
-            if web, let icon = app.browser.icon {
+            if web, run.draft.browser == .system, let icon = app.browser.icon {
                 Image(nsImage: icon).resizable().frame(width: 21, height: 21)
             } else { Image(systemName: run.draft.mode.symbol).foregroundStyle(.secondary) }
-            Text(web ? run.browserName ?? app.browser.name : "桌面应用")
+            Text(web ? run.browserName ?? (run.draft.browser == .isolated ? "独立后台窗口" : app.browser.name) : "桌面应用")
                 .font(.system(size: 13, weight: .medium)).lineLimit(1)
             if web {
                 Text("·").foregroundStyle(.secondary)
                 Text(run.site).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                if run.draft.browser == .isolated, !run.state.live, let pid = run.browserPID,
+                   let processID = pid_t(exactly: pid), let target = NSRunningApplication(processIdentifier: processID),
+                   target.executableURL?.resolvingSymlinksInPath() == Bundle.main.bundleURL
+                    .appendingPathComponent("Contents/Helpers/BackgroundWeb").resolvingSymlinksInPath() {
+                    Button("查看网页") { target.activate(options: [.activateAllWindows]) }.buttonStyle(.link)
+                }
             }
             Spacer()
             TimelineView(.periodic(from: run.started, by: 1)) { context in
@@ -130,7 +136,15 @@ struct RunView: View {
 
     @ViewBuilder private var composer: some View {
         VStack(spacing: 8) {
-            if run.canContinue || run.state.live {
+            if run.canContinue && run.profile.account != app.model.account {
+                HStack {
+                    Text("服务地址已更换。切回 " + run.profile.destination + " 后可继续原对话。")
+                        .font(.callout).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("模型接入") { app.panel = .model }
+                    Button("新建任务") { app.prepare() }
+                }
+            } else if run.canContinue || run.state.live {
                 VStack(spacing: 9) {
                     ZStack(alignment: .topLeading) {
                         TextEditor(text: $run.reply).font(.system(size: 14.5)).lineSpacing(4)
@@ -151,7 +165,7 @@ struct RunView: View {
                                 .foregroundStyle(Color.onBrand).frame(width: 33, height: 33)
                         }
                         .buttonStyle(SoftButton(fill: .brand, radius: 17))
-                        .disabled(!run.canContinue || run.reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || run.reply.utf16.count > 32000)
+                        .disabled(!run.canContinue || app.testing || run.reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || run.reply.utf16.count > 32000)
                         .accessibilityLabel("发送追问").help("发送追问  ⌘↩")
                     }
                 }

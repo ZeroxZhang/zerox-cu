@@ -3,20 +3,25 @@
 </p>
 <h1 align="center">zerox-cu</h1>
 <p align="center">
-  <a href="#zh">中文</a> · <a href="#en">English</a> · <a href="#demo">演示 / Demo</a> · <a href="LICENSE">MIT</a>
+  <a href="#zh">中文</a> · <a href="#en">English</a> · <a href="https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.3.0/zerox-cu-1.3.0-macos-universal.zip">下载 Mac 版 / Download</a> · <a href="docs/AGENT_INSTALL.md">Agent 安装指南 / Agent install</a> · <a href="#demo">演示 / Demo</a>
 </p>
 <p align="center">
-  说出任务，让 Mac 操作桌面应用、默认浏览器和 iPhone 镜像。<br>
-  Describe a task. Your Mac works through native apps, your default browser and iPhone Mirroring.
+  说出任务，让 Mac 操作桌面应用、网页和 iPhone 镜像。<br>
+  Describe a task. Your Mac works through native apps, web pages and iPhone Mirroring.
 </p>
 
 <p align="center">
-  <a href="package.json"><img alt="Version 1.2.0" src="https://img.shields.io/badge/version-1.2.0-25272A?style=flat-square"></a>
+  <a href="package.json"><img alt="Version 1.3.0" src="https://img.shields.io/badge/version-1.3.0-25272A?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-218754?style=flat-square"></a>
   <a href="macos/resources/Info.plist"><img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-25272A?style=flat-square"></a>
-  <a href="package.json"><img alt="Node.js 22.19+" src="https://img.shields.io/badge/Node.js-22.19%2B-43474C?style=flat-square"></a>
+  <a href="https://github.com/ZeroxZhang/zerox-cu/releases/tag/v1.3.0"><img alt="Universal macOS" src="https://img.shields.io/badge/Mac-Apple%20silicon%20%2B%20Intel-43474C?style=flat-square"></a>
   <a href="https://github.com/ZeroxZhang/zerox-cu/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/ZeroxZhang/zerox-cu?style=flat-square&amp;color=25272A"></a>
   <a href="https://github.com/ZeroxZhang/zerox-cu/forks"><img alt="GitHub forks" src="https://img.shields.io/github/forks/ZeroxZhang/zerox-cu?style=flat-square&amp;color=43474C"></a>
+</p>
+
+<p align="center">
+  <a href="#install-zh">安装和打开</a> · <a href="#install-en">Install and open</a> · <a href="https://github.com/ZeroxZhang/zerox-cu/releases/tag/v1.3.0">v1.3.0 发布说明 / Release notes</a><br>
+  <sub>内置 Node.js，应用内安装驱动、开启权限引导、设置模型。<br>Bundled Node.js, in-app driver installation, permission guidance and model setup.</sub>
 </p>
 
 <p align="center">
@@ -42,11 +47,52 @@ In the demo, zerox-cu uses iPhone Mirroring to find coffee in Taobao, choose the
 
 ## 中文
 
-zerox-cu 是一个原生 macOS 应用。用中文描述目标，DeepSeek Flash 通过 Pi Agent 和 Cua Driver 读取界面、操作控件，再核对结果。图形界面和命令行共用一个执行引擎。日常使用只需打开应用。
+zerox-cu 是一个原生 macOS 应用。用中文描述目标，所选多模态模型通过 Pi Agent 和 Cua Driver 读取界面、在指定窗口中执行操作并核对结果。图形界面和命令行共用一个执行引擎。
+
+<a name="install-zh"></a>
+
+### 安装和打开
+
+**直接下载** [zerox-cu 1.3.0 通用版 ZIP](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.3.0/zerox-cu-1.3.0-macos-universal.zip) · [SHA-256 校验文件](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.3.0/SHA256SUMS) · [给 Agent 的完整安装指南和命令](docs/AGENT_INSTALL.md#zh)
+
+1. 使用 macOS 14 或更高版本。解压后把 `zerox-cu.app` 拖到「应用程序」，双击打开。Apple 芯片和 Intel Mac 共用一个安装包，已内置 Node.js 和 npm 依赖。以后也可用 Spotlight 搜索 `zerox-cu`，或运行 `open /Applications/zerox-cu.app`。
+2. **首次打开**时，此版本使用本地签名，未经过 Apple 公证。如果系统提示无法验证开发者，请先确认下载来源并核对 SHA-256，再按 [Apple 指南](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)在「系统设置 → 隐私与安全性」中选择「仍要打开」。如果校验不符或系统提示恶意软件，请停止安装。
+3. 打开左下角「环境检查」。缺少驱动时点「安装 Cua Driver」，应用会下载[官方 0.76.3 通用包](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.76.3)，核验 SHA-256 和开发者签名后安装到 `~/Applications/CuaDriver.app`。首先检查 `/Applications/CuaDriver.app`，已有驱动不会被覆盖。
+4. 点击「请求权限」，为 **CuaDriver** 开启「辅助功能」。看图、坐标点击和 iPhone 镜像还需要「屏幕与系统音频录制」。每项都能直接前往系统设置。列表里没有驱动时，用「在访达中显示」找到它，再点系统设置的「+」添加。返回应用后会重新检查。未开启录屏仍能用辅助功能树（AX）操作控件。
+5. 在「设置 → 模型接入」选择服务并配置密钥。点击「应用」只做本机检查。「应用并测试」会发送固定纯色图和测试指令，检查图片输入和工具调用，可能产生少量 API 费用，不发送桌面内容。
+
+**让 Agent 代装**时，可以直接把这句话发给它。
+
+> 请按 [zerox-cu 的 Agent 安装指南](https://github.com/ZeroxZhang/zerox-cu/blob/v1.3.0/docs/AGENT_INSTALL.md) 安装并打开应用，核对版本、驱动和权限，保留已有安装。遇到系统授权和输入密钥时让我亲自处理。
+
+### 选择模型
+
+桌面操作会反复看图和调用工具，推荐先用快速多模态模型。应用内可直接打开官网、API 文档和密钥页面。实际速度也取决于网络和页面加载。
+
+| 服务 | API 模型 ID | 获取与说明 |
+| --- | --- | --- |
+| DeepSeek V4.1 Flash，默认推荐 | `deepseek-flash` | [获取密钥](https://platform.deepseek.com/api_keys) · [官方模型名](https://api-docs.deepseek.com/zh-cn/) |
+| GPT-5.4 mini | `gpt-5.4-mini` | [获取密钥](https://platform.openai.com/api-keys) · [模型文档](https://developers.openai.com/api/docs/models/gpt-5.4-mini) |
+| 自定义 | 服务商提供的模型 ID | 需要 OpenAI Chat Completions、流式响应、图片输入和工具调用 |
+
+自定义服务填写 Base URL、模型 ID 和专用 API Key。例如本机服务的地址可以是 `http://127.0.0.1:1234/v1`，实际端口和模型 ID 由服务决定。本机免密服务可留空。远程地址必须使用 HTTPS，不能在 URL 中夹带凭据、查询参数或片段。切换服务地址后，旧对话需要切回原地址才能追问。
+
+新输入的密钥默认只在本次打开期间使用，也可以勾选保存到 macOS 钥匙串。没有手动提供密钥时，DeepSeek 按顺序检查 `DEEPSEEK_API_KEY`、`~/.dsh/.credentials.yaml` 和 `~/.pi/agent/auth.json`，OpenAI 检查 `OPENAI_API_KEY`。应用不会修改这些文件，也不会把官方凭据自动带到自定义地址。从访达打开时，终端中设置的环境变量可能不可见，直接在「模型接入」中填写即可。
+
+### 开始任务与后台操作
+
+- 选择「桌面应用」，试试「打开计算器，计算 1234 × 5678」。选择「网页」时，填入 `https://www.apple.com.cn`，输入「找到最新的 MacBook Pro，查看起售价」。点「开始执行」才会实际操作。使用 iPhone 镜像前，先确认在本机能手动打开并操作镜像。
+- 右侧显示计划、执行记录和最近 6 张预览。可点「停止任务」中断。成功后可以追问。追问会核对原窗口、标签和地址。发送给模型的网页截图会裁剪到任务页面，无法核实边界时只提供文字和控件。
+- **网页默认使用系统浏览器**，可以沿用已有登录状态。浏览器新建窗口时可能短暂切到前台。Chrome 会优先使用已有链接，目标地址没有对应链接时可能再开一个专用窗口。
+- **需要保持当前焦点时**，在网页任务右上角的浏览器菜单中选「独立后台窗口」。它使用 macOS WebKit，不共享系统浏览器的登录状态。新窗口链接留在同一个任务窗口，文件选择、下载和外部应用跳转受限。任务完成后可点「查看网页」。关闭独立窗口会结束临时会话，也不能再追问操作这个页面。
+- 输入限定在目标窗口。操作时可能短暂显示一个独立的虚拟指针。应用拒绝全局键鼠、窗口置顶和前台重试。你可以继续使用其他应用。目标窗口可以被其他窗口遮住，最小化或隐藏时驱动可能拒绝输入。写入前检测到你刚在目标应用操作时，任务会停止。第三方应用自行激活、网页需要前台交互或驱动拒绝后台输入时，先核对界面，再由你接手。已经发出的操作不会自动撤销。不要同时操作同一目标窗口。
+
+> [!WARNING]
+> **默认完全访问。** 任务内不会逐步询问。任务描述、选取的界面内容、目标截图和追问所需的历史可能发送给所选模型服务，费用由你的账户承担。只运行可信任务。提交、发送或付款前请明确要求停止，并亲自核对。演示视频经过后期打码，运行时不会自动打码。
 
 <a name="speed-zh"></a>
 
-### 从 50.96 秒到 7.37 秒
+### v1.2.0 历史实测 · 从 50.96 秒到 7.37 秒
 
 在一个 12 屏的本地测试菜单里，目标商品在第 6 屏。任务要求逐屏找到「茉莉咖啡 · 中杯」，点开商品详情，读出门店价。两组各运行 3 次，6 次都点开了正确商品并读出了测试价格 ¥12。
 
@@ -80,34 +126,21 @@ zerox-cu 是一个原生 macOS 应用。用中文描述目标，DeepSeek Flash �
 
 </details>
 
-### 从源码运行
+### 从源码安装
 
-准备 macOS 14 或更高版本、Xcode Command Line Tools、Node.js 22.19.0 或更高版本，以及官方 DeepSeek API 密钥。另行安装 [Cua Driver 0.76.3](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.76.3)，确认应用位于 `/Applications/CuaDriver.app`。使用 iPhone 镜像前，请先在 Mac 上确认可以正常打开并操作镜像。
+已有 Git 和 Xcode Command Line Tools 时，可以在终端执行下方命令。完整流程和无工具链时的处理见 [Agent 安装指南](docs/AGENT_INSTALL.md#source)。
 
 ```bash
-git clone https://github.com/ZeroxZhang/zerox-cu.git
+git clone --depth 1 --branch v1.3.0 https://github.com/ZeroxZhang/zerox-cu.git
 cd zerox-cu
-npm ci --ignore-scripts
-npm test
-bash macos/build.sh
-open build/zerox-cu.app
+bash macos/install.sh
 ```
 
-构建脚本会把 Node.js 和项目依赖打进应用。可以把生成的 `zerox-cu.app` 拖进「应用程序」。再次构建时，已有文件会保留，可用 `bash macos/build.sh build/zerox-cu-new.app` 指定其他输出路径。
-
-> [!WARNING]
-> **默认完全访问。** 开始任务后，应用可以直接修改数据，停止任务无法撤销已完成的操作。任务文本、选取的界面内容和目标截图可能发送给 DeepSeek，API 用量由你的账户承担。网页可能沿用已有登录状态。只运行可信任务，涉及提交、发送或付款时请明确要求提前停止，并亲自核对。演示视频的打码是在录制后完成的，运行时不会自动打码。
-
-1. 在「系统设置 → 隐私与安全性」为 **CuaDriver** 开启「辅助功能」。截图和坐标点击还需要「屏幕与系统音频录制」。没有录屏权限时，只能使用辅助功能树（AX）。
-2. 打开左下角「环境检查」。可在此输入本次会话使用的官方密钥，退出后失效。自动读取顺序为 `DEEPSEEK_API_KEY`、`~/.dsh/.credentials.yaml`、`~/.pi/agent/auth.json`。应用不改写这些文件。点「测试 API 连接」只会发送一条不含桌面内容的短消息。
-3. 选择「桌面应用」，试试「打开计算器，计算 1234 × 5678」。或选择「网页」，填入 `https://www.apple.com.cn` 并输入「找到最新的 MacBook Pro，查看起售价」。点「开始执行」才会实际操作。
-4. 右侧可查看计划、执行记录和最近 6 张预览，点「停止任务」可中断。成功后可以直接追问。网页追问会核对原窗口、标签和地址，请保留页面。
-
-网页任务使用 **macOS 的默认浏览器**，在专用窗口操作。无法核实窗口或浏览器不支持所需辅助功能时会停止。只向模型提供任务页面的辅助功能内容和裁剪后的页面截图，无法确认裁剪区域时仅使用文字和控件。
+脚本默认构建到 `~/Applications/zerox-cu.app` 并打开。缺少 Node.js 22.19+ 或 npm 时会下载、校验临时 Node.js，并在临时副本中按锁文件安装依赖。缺少 Swift 工具链时会请求系统安装，完成后重新运行脚本。用 `--check` 只检查，`--no-open` 只安装，`--skip-driver` 稍后安装驱动。已有文件不会被覆盖，可用 `--app "$HOME/Applications/zerox-cu-1.3.0.app"` 指定新路径。
 
 ### 执行与复用
 
-新安装默认用「极速」关闭深度思考。「快速」保留轻量推理。「标准」和「深入」保留最近三张截图，适合需要更多上下文的任务。侧栏最多保留本次打开期间的 20 个对话，追问会附带当前对话最近 8 轮的文字摘录。
+新安装默认用「极速」，对内置预设关闭深度思考。自定义模型沿用服务端推理设置。「快速」保留轻量推理。「标准」和「深入」保留最近三张截图，适合需要更多上下文的任务。侧栏最多保留本次打开期间的 20 个对话，追问会附带当前对话最近 8 轮的文字摘录。
 
 [SwiftUI 界面](macos/) 通过本机管道接收 AG-UI 事件。Pi Agent 只向模型开放 [`run_script`](src/agent.mjs) 一个工具。模型在 pi-codemode 的 QuickJS 沙箱里编写 JavaScript，把观察、操作和核验放在一起执行。沙箱无法直接访问 Node.js、网络或 API 密钥。长任务用 `plan`、`reflect` 跟踪进展。遇到限流或短暂断线时会退避重试，点击或输入结果不明时先回读，避免重复操作。
 
@@ -130,9 +163,12 @@ return await screen.scan({ pages: 6, find: "茉莉咖啡" })
 <details>
 <summary>可选命令行和诊断</summary>
 
-在项目根目录运行一次，并确保 `~/.local/bin` 位于 `PATH` 中。移动项目后需更新链接。
+从源码使用 CLI 时，先准备 Node.js 22.19+，在项目根目录执行下列命令，并确保 `~/.local/bin` 位于 `PATH` 中。移动项目后需更新链接。
 
 ```bash
+npm ci --ignore-scripts
+npm test
+npm run test:macos
 mkdir -p "$HOME/.local/bin"
 ln -s "$PWD/bin/zerox-cu.mjs" "$HOME/.local/bin/zerox-cu"
 zerox-cu doctor
@@ -141,7 +177,15 @@ zerox-cu desktop "打开计算器，计算 1234 × 5678"
 zerox-cu tools
 ```
 
-`doctor` 在本机检查驱动、权限、凭据来源和沙箱，`doctor --live` 额外测试官方 API。退出码 0 表示通过，2 表示缺少部分原生权限，1 表示执行失败。用 `Ctrl+C` 停止任务。
+下载版也能直接使用[内置 CLI](docs/AGENT_INSTALL.md#release)。网页命令默认使用 `--browser system`，需要独立窗口时执行 `zerox-cu web --browser isolated https://www.apple.com.cn "查看 MacBook Pro 起售价"`。`zerox-cu setup` 安装缺失的驱动。`doctor --json` 分项报告系统、驱动、权限、模型配置和沙箱。`doctor --request-permissions` 触发系统提示，`doctor --live` 另测所选模型。退出码 0 表示通过，2 表示权限不全，1 表示有其他错误。用 `Ctrl+C` 停止任务。
+
+CLI 默认使用 DeepSeek。OpenAI 预设使用 `--provider openai` 和 `OPENAI_API_KEY`。自定义接口使用 `--provider custom --base-url URL --model ID`，或设置 `ZEROX_CU_PROVIDER`、`ZEROX_CU_BASE_URL`、`ZEROX_CU_MODEL`。密钥从 `ZEROX_CU_API_KEY` 读取，不要放进命令行参数。若同时设置了 `ZEROX_CU_BASE_URL`，临时改用不同地址前需要一起更新地址和密钥。CLI 不读取图形界面的钥匙串和服务偏好。以下为本机免密服务示例，模型 ID 和端口需要替换。
+
+```bash
+zerox-cu doctor --live --provider custom --base-url http://127.0.0.1:1234/v1 --model vision-model
+```
+
+可选的真机自检命令 `npm run test:macos -- --background` 需要已授权辅助功能的 CuaDriver。测试只操作临时样例窗口，检查前台应用、指针位置和剪贴板变化次数，不调用模型。已授权录屏时还会测试虚拟指针和窗口内坐标点击。用 `npm run test:macos -- --web` 可在本机测试页验证独立窗口的输入、导航和追问。测试期间移动鼠标或切换应用会影响结果。
 
 可选参数有 `--thinking off|low|high|max`、`--max-turns 100`、`--timeout 1800`（秒）。默认向 stderr 输出进度，向 stdout 输出答案。`--quiet` 只输出答案，`--verbose` 打印脚本，可能包含私人输入，请勿公开日志。
 
@@ -149,17 +193,58 @@ zerox-cu tools
 
 ### 开源协议
 
-项目代码采用 [MIT 协议](LICENSE)。Cua Driver 需单独安装，第三方依赖及外部服务各自适用其许可或服务条款。
+项目代码采用 [MIT 协议](LICENSE)。Cua Driver 通过应用或安装脚本另行下载。第三方依赖及外部服务各自适用其许可或服务条款。
 
 <a name="en"></a>
 
 ## English
 
-zerox-cu is a native macOS app. Describe a goal and DeepSeek Flash uses Pi Agent and Cua Driver to inspect the interface, interact with controls and verify the result. The app and CLI share one engine. After setup, you can work entirely in the app.
+zerox-cu is a native macOS app. Describe a goal and your chosen multimodal model uses Pi Agent and Cua Driver to inspect the interface, work in a specific window and verify the result. The app and CLI share one engine.
+
+<a name="install-en"></a>
+
+### Install and open
+
+**Download** [zerox-cu 1.3.0 universal ZIP](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.3.0/zerox-cu-1.3.0-macos-universal.zip) · [SHA-256 checksums](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.3.0/SHA256SUMS) · [Full Agent installation guide and commands](docs/AGENT_INSTALL.md#en)
+
+1. On macOS 14 or later, unzip and drag `zerox-cu.app` to Applications, then double-click it. The same download works on Apple silicon and Intel Macs and bundles Node.js and npm dependencies. Reopen with Spotlight or `open /Applications/zerox-cu.app`.
+2. **First launch** may show a warning because this build is ad hoc signed and has no Apple notarization. If macOS cannot verify the developer, check the source and SHA-256 first, then follow [Apple’s instructions](https://support.apple.com/en-us/102445) for Open Anyway in System Settings → Privacy & Security. Stop if the checksum differs or macOS reports malware.
+3. Open Environment Check (环境检查) at the bottom left. If the driver is missing, click Install Cua Driver (安装 Cua Driver). The app downloads the [official 0.76.3 universal archive](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.76.3), checks SHA-256 and the developer signature, then installs to `~/Applications/CuaDriver.app`. It checks `/Applications/CuaDriver.app` first and preserves existing drivers.
+4. Click Request Permissions (请求权限) and enable Accessibility for **CuaDriver**. Screenshots, pixel clicks and iPhone Mirroring also need Screen & System Audio Recording. Each permission links to System Settings. If the driver is missing, reveal it in Finder (在访达中显示) and add it with “+” in System Settings. Switching back triggers another check. Without recording, the Accessibility (AX) tree remains available.
+5. In Settings → Model Setup (设置 → 模型接入), choose a service and set a key. Apply (应用) checks locally. Apply and Test (应用并测试) sends a fixed solid-color image and instructions to verify image input and tool calling. This may incur a small API charge and sends no desktop content.
+
+**To delegate installation**, send this to your agent.
+
+> Follow [the zerox-cu Agent installation guide](https://github.com/ZeroxZhang/zerox-cu/blob/v1.3.0/docs/AGENT_INSTALL.md#en) to install and open the app. Check the version, driver and permissions. Preserve existing installations and let me handle system approvals and key entry.
+
+### Choose a model
+
+Desktop tasks process images and call tools repeatedly. Start with a fast multimodal model. Open the provider website, API docs and key page from the app. Network and page load times also affect speed.
+
+| Service | API model ID | Access and requirements |
+| --- | --- | --- |
+| DeepSeek V4.1 Flash, recommended default | `deepseek-flash` | [Get a key](https://platform.deepseek.com/api_keys) · [Official model name](https://api-docs.deepseek.com/) |
+| GPT-5.4 mini | `gpt-5.4-mini` | [Get a key](https://platform.openai.com/api-keys) · [Model docs](https://developers.openai.com/api/docs/models/gpt-5.4-mini) |
+| Custom | Your provider's model ID | OpenAI Chat Completions with streaming, images and tool calls |
+
+For a custom service, enter a Base URL, model ID and dedicated API key. A local server might use `http://127.0.0.1:1234/v1`. Replace the port and model ID with your server's values. Local servers without authentication can use a blank key. Remote endpoints require HTTPS. Keep credentials, query strings and fragments out of the URL. To continue an old conversation after switching endpoints, switch back to the original service.
+
+New keys expire when the app quits unless you choose macOS Keychain storage. Without a manually supplied key, DeepSeek checks `DEEPSEEK_API_KEY`, `~/.dsh/.credentials.yaml` and `~/.pi/agent/auth.json` in order. OpenAI checks `OPENAI_API_KEY`. The app leaves those files unchanged and keeps official credentials separate from custom endpoints. Finder launches may lack shell environment variables. In that case, enter the key in Model Setup.
+
+### Start a task and keep working
+
+- Choose Desktop (桌面应用) and try “Open Calculator and compute 1234 × 5678.” Or choose Web (网页), enter `https://www.apple.com.cn` and ask “Find the latest MacBook Pro and its starting price.” Click Start (开始执行) to run. Before using iPhone Mirroring, verify you can operate it manually on this Mac.
+- The right pane shows the plan, activity log and six latest previews. Use Stop (停止任务) to interrupt a task. Ask a follow-up after success. Follow-ups verify the original window, tab and URL. Screenshots sent to the model are cropped to the task page. If the crop cannot be verified, the model receives only text and controls.
+- **Web tasks use the system browser by default** and can use existing logins. Opening a window may briefly activate the browser. Chrome uses existing links where possible and may open another task window if the page has no matching link.
+- **To keep focus on your work**, choose Independent Background Window (独立后台窗口) from the browser menu at the top right of the web task. It uses a separate macOS WebKit session without system browser logins. New-window links stay in this window. File pickers, downloads and external app launches are restricted. Click View Page (查看网页) after the task. Closing the independent window ends the temporary session and prevents further operations on that page.
+- Input stays scoped to the target window. A separate virtual pointer may appear briefly. Global input, raising windows and foreground retries are blocked. You can keep working in another app. Other windows may cover the target, but hiding or minimizing it can cause the driver to refuse input. A check before writing stops the task if you recently interacted with the target app. If a third-party app activates itself, a site needs foreground input or the driver refuses background input, inspect the result and take over. Completed actions remain in effect. Avoid interacting with the same target window during a task.
+
+> [!WARNING]
+> **Full access is on by default.** Tasks can change app data without per-step confirmation. Your chosen model provider may receive task text, selected interface content, target screenshots and history for follow-ups. API usage is billed to your account. Run only trusted tasks. For submissions, messages or payments, explicitly ask the agent to stop early and verify the result yourself. The demo was redacted after recording. Live tasks do not apply this redaction automatically.
 
 <a name="speed-en"></a>
 
-### From 50.96 seconds to 7.37 seconds
+### Historical v1.2.0 benchmark · From 50.96 seconds to 7.37 seconds
 
 A local test menu spanned 12 screens. The target was on screen six. The task was to find “茉莉咖啡 · 中杯” (medium jasmine coffee), open its details and report the in-store price. Each version ran three times. All six runs opened the correct item and returned the fixture price of ¥12.
 
@@ -193,34 +278,21 @@ The first comparison changes both the software version and reasoning setting, so
 
 </details>
 
-### Run from source
+### Install from source
 
-You need macOS 14 or later, Xcode Command Line Tools, Node.js 22.19.0 or later and an official DeepSeek API key. Install [Cua Driver 0.76.3](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.76.3) separately at `/Applications/CuaDriver.app`. For iPhone tasks, first check that you can use iPhone Mirroring on your Mac.
+With Git and Xcode Command Line Tools installed, run the commands below. See the [Agent guide](docs/AGENT_INSTALL.md#source) for toolchain setup and the full procedure.
 
 ```bash
-git clone https://github.com/ZeroxZhang/zerox-cu.git
+git clone --depth 1 --branch v1.3.0 https://github.com/ZeroxZhang/zerox-cu.git
 cd zerox-cu
-npm ci --ignore-scripts
-npm test
-bash macos/build.sh
-open build/zerox-cu.app
+bash macos/install.sh
 ```
 
-The build bundles Node.js and the project dependencies. You can drag `zerox-cu.app` into Applications. The build script preserves existing files. For another build, choose a new output path such as `bash macos/build.sh build/zerox-cu-new.app`.
-
-> [!WARNING]
-> **Full access is on by default.** Tasks can change app data without per-step confirmation. Stopping a task cannot undo completed actions. DeepSeek may receive task text, selected interface content and target screenshots. API usage is billed to your account. Web tasks may use existing logins. Run only trusted tasks. For submissions, messages or payments, explicitly ask the agent to stop early and verify the result yourself. The demo was redacted after recording. Live tasks do not apply this redaction automatically.
-
-1. In System Settings → Privacy & Security, enable Accessibility for **CuaDriver**. Screenshots and coordinate clicks also require Screen & System Audio Recording. Without recording permission, only the Accessibility (AX) tree is available.
-2. Open Environment Check (环境检查) at the bottom left. You can enter a session key that expires when you quit. Automatic discovery checks `DEEPSEEK_API_KEY`, `~/.dsh/.credentials.yaml` and `~/.pi/agent/auth.json` in that order. The app leaves those files unchanged. Test API Connection (测试 API 连接) sends a short message without desktop content.
-3. Choose Desktop (桌面应用) and try “Open Calculator and compute 1234 × 5678.” Or choose Web (网页), enter `https://www.apple.com.cn` and ask “Find the latest MacBook Pro and its starting price.” Click Start (开始执行) to run the task.
-4. The right pane shows the plan, activity log and six most recent previews. Use Stop (停止任务) to interrupt the task. Ask a follow-up after it finishes. Web follow-ups verify the original window, tab and URL, so leave the page open.
-
-Web tasks run in a dedicated window of **your macOS default browser**. Execution stops if the target cannot be verified or the browser lacks the required accessibility support. The model receives accessibility content from the task page and screenshots cropped to the page. When the crop cannot be verified, it uses text and controls alone.
+The script builds and opens `~/Applications/zerox-cu.app`. If Node.js 22.19+ or npm is missing it downloads and verifies a temporary runtime. It installs locked dependencies in a temporary copy. If Swift tools are missing, it requests their installation. Rerun the script after the system installer finishes. Use `--check` for preflight, `--no-open` to skip launch or `--skip-driver` to install the driver later. Existing apps are preserved. Choose another path with `--app "$HOME/Applications/zerox-cu-1.3.0.app"`.
 
 ### Execution and reuse
 
-Fresh installs default to Turbo (极速), which disables extended reasoning. Fast (快速) uses light reasoning. Standard (标准) and Deep (深入) keep the latest three images for tasks needing more context. The sidebar retains up to 20 conversations until you quit. Follow-ups include text excerpts from the last eight exchanges in the current conversation.
+Fresh installs default to Turbo (极速), which disables extended reasoning for presets. Custom models use the server’s reasoning settings. Fast (快速) uses light reasoning. Standard (标准) and Deep (深入) keep the latest three images for tasks needing more context. The sidebar retains up to 20 conversations until you quit. Follow-ups include text excerpts from the last eight exchanges in the current conversation.
 
 The [SwiftUI app](macos/) receives AG-UI events over local pipes. Pi Agent exposes one tool to the model, [`run_script`](src/agent.mjs). The model writes JavaScript in the pi-codemode QuickJS sandbox to combine observation, action and verification. Scripts have no direct access to Node.js, the network or API keys. Long tasks track progress with `plan` and `reflect`. Rate limits and temporary connection errors use backoff. When the outcome of a click or text entry is uncertain, the agent reads the interface again to avoid repeating it.
 
@@ -243,9 +315,12 @@ Actions followed by observations become [reusable templates](src/recipes.mjs). T
 <details>
 <summary>Optional CLI and diagnostics</summary>
 
-Run these commands from the project root with `~/.local/bin` on your `PATH`. Update the link if you move the project.
+For the source CLI, use Node.js 22.19+ and run these commands from the project root with `~/.local/bin` on your `PATH`. Update the link if you move the project.
 
 ```bash
+npm ci --ignore-scripts
+npm test
+npm run test:macos
 mkdir -p "$HOME/.local/bin"
 ln -s "$PWD/bin/zerox-cu.mjs" "$HOME/.local/bin/zerox-cu"
 zerox-cu doctor
@@ -254,7 +329,15 @@ zerox-cu desktop "Open Calculator and compute 1234 × 5678"
 zerox-cu tools
 ```
 
-`doctor` checks the local driver, permissions, credential source and sandbox. `doctor --live` also tests the official API. Exit status 0 means success, 2 indicates missing native permissions and 1 indicates a failure. Press `Ctrl+C` to interrupt a task.
+The download includes a [bundled CLI](docs/AGENT_INSTALL.md#release). Web commands default to `--browser system`. To use an isolated window, run `zerox-cu web --browser isolated https://www.apple.com.cn "Find the starting price of a MacBook Pro"`. `zerox-cu setup` installs a missing driver. `doctor --json` checks the system, driver, permissions, model configuration and sandbox separately. `doctor --request-permissions` asks macOS to prompt. `doctor --live` also tests the selected model. Exit status 0 means success, 2 indicates missing permissions and 1 indicates another error. Press `Ctrl+C` to interrupt a task.
+
+The CLI defaults to DeepSeek. For OpenAI use `--provider openai` and `OPENAI_API_KEY`. For a custom service use `--provider custom --base-url URL --model ID`, or set `ZEROX_CU_PROVIDER`, `ZEROX_CU_BASE_URL` and `ZEROX_CU_MODEL`. Supply keys through `ZEROX_CU_API_KEY`. Keep them out of command arguments. If `ZEROX_CU_BASE_URL` is set, change both the URL and key when switching to another endpoint. The CLI does not read the app's Keychain entries or service preferences. Replace the model ID and port in this example for a local service without authentication.
+
+```bash
+zerox-cu doctor --live --provider custom --base-url http://127.0.0.1:1234/v1 --model vision-model
+```
+
+The optional device test `npm run test:macos -- --background` requires CuaDriver with Accessibility access. It uses only a temporary fixture window, checks the frontmost app, pointer position and clipboard change count, and makes no model request. With Screen Recording enabled it also checks virtual pointer movement and window-relative pixel clicks. Run `npm run test:macos -- --web` to test isolated web input, navigation and follow-up on local pages. Switching apps or moving the pointer during these tests affects the result.
 
 Options include `--thinking off|low|high|max`, `--max-turns 100` and `--timeout 1800` (seconds). Progress goes to stderr and answers to stdout. `--quiet` prints the answer alone. `--verbose` prints scripts, which may include private input. Keep logs private.
 
@@ -262,4 +345,4 @@ Options include `--thinking off|low|high|max`, `--max-turns 100` and `--timeout 
 
 ### License
 
-The project code is available under the [MIT License](LICENSE). Install Cua Driver separately. Third-party dependencies and external services have their own licenses or terms.
+The project code is available under the [MIT License](LICENSE). The app or installer downloads Cua Driver separately. Third-party dependencies and external services have their own licenses or terms.

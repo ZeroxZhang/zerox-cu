@@ -6,28 +6,36 @@ import { withDriver } from '../src/engine.mjs';
 import { Recipes } from '../src/recipes.mjs';
 import { eventStream, readThread } from '../src/ag-ui.mjs';
 import { clean } from '../src/model.mjs';
+import { installDriver } from '../src/installation.mjs';
 
 // 单次运行使用一对私有管道。不给网页、局域网或其它进程开放 HTTP/IPC 控制端口。
 export function requestOptions(input) {
-  if (input?.mode === 'doctor') return parse(['doctor', '--timeout', '60', ...(input.live ? ['--live'] : [])]);
+  if (input?.mode === 'doctor') return parse(['doctor', '--timeout', '75', ...(input.live === true ? ['--live'] : []),
+    ...(input.requestPermissions === true ? ['--request-permissions'] : [])]);
   if (!['desktop', 'web'].includes(input?.mode) || typeof input.task !== 'string') throw new Error('任务类型或内容无效。');
   if (input.task.length > 32000) throw new Error('任务超过 32000 个字符，请拆分后执行。');
   if (input.mode === 'web' && typeof input.url !== 'string') throw new Error('请填写网址。');
   return parse(['--thinking', String(input.thinking ?? 'off'), '--timeout', String(input.timeout ?? 1800),
-    '--max-turns', String(input.maxTurns ?? 100), '--', input.mode,
+    '--max-turns', String(input.maxTurns ?? 100),
+    ...(input.mode === 'web' ? ['--browser', String(input.browser ?? 'system')] : []), '--', input.mode,
     ...(input.mode === 'web' ? [input.url] : []), input.task]);
 }
 
 export async function dispatch(input, signal, emit, execute = withDriver) {
+  if (input?.mode === 'setup' && !input.run) {
+    await installDriver({ signal, progress: message => emit({ type: 'phase', message }) });
+    input = { ...input, mode: 'doctor', live: false, requestPermissions: false };
+  }
   const thread = input.run && readThread(input.run);
   const opts = requestOptions(thread ? { ...input, task: thread.task } : input);
+  opts.profile = input.profile ?? { provider: 'deepseek' };
+  if (thread && opts.mode === 'doctor') throw new Error('任务不能触发环境设置。');
   if (thread) {
     opts.history = thread.history;
     if (opts.mode === 'web') opts.resume = thread.lease;
   }
-  const key = input.key?.trim();
-  if (key && !/^sk-[\w-]{8,}$/.test(key)) throw new Error('请检查 DeepSeek API Key 格式。');
-  const auth = key ? { key, source: '本次打开期间' } : undefined;
+  const key = typeof input.key === 'string' ? input.key.trim() : '';
+  const auth = key ? { key, source: input.saved === true ? 'macOS 钥匙串' : '本次打开期间' } : undefined;
   const log = message => {
     // 不把脚本、参数、AX 树或底层异常原文作为进度日志发送给图形界面。
     if (/^(重试只读操作|已封装|已压缩|模型服务 HTTP|录屏未授权|恢复中断|任务已结束)/.test(message)) {

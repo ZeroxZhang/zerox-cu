@@ -7,12 +7,12 @@ import { WebWindow } from './window-web.mjs';
 import { defaultBrowser, browserLaunch } from './system.mjs';
 import { Screen, screenMethods } from './screen.mjs';
 import { clean } from './model.mjs';
+import { backgroundArgs } from './input.mjs';
 
 const native = [
   'launch_app', 'list_apps', 'list_windows', 'get_window_state', 'click', 'double_click', 'right_click',
   'scroll', 'move_cursor', 'drag', 'press_key', 'hotkey', 'type_text', 'set_value', 'invoke_menu',
-  'run_steps', 'verify_state', 'bring_to_front', 'set_window_frame', 'zoom', 'get_screen_size',
-  'get_guide', 'get_cursor_position',
+  'run_steps', 'verify_state', 'zoom', 'get_screen_size', 'get_guide',
 ];
 const web = ['open', 'go', 'read', 'click', 'scroll', 'type', 'hover', 'tabs', 'selectTab'];
 const observation = new Set(['get_window_state', 'verify_state', 'get_browser_state', 'zoom']);
@@ -22,7 +22,7 @@ const encode = value => typeof value === 'string' ? value : JSON.stringify(value
 export function unwrap(result) {
   const body = result.structuredContent;
   const text = (result.content || []).filter(v => v.type === 'text').map(v => v.text).join('\n');
-  if (result.isError || body?.refusal || ['refused', 'error', 'failed'].includes(body?.status) || body?.ok === false) {
+  if (result.isError || body?.refusal || body?.effect === 'refused' || ['refused', 'error', 'failed'].includes(body?.status) || body?.ok === false) {
     throw new Error(clip([body?.refusal?.code, body?.refusal?.message, text || encode(body), body?.hint].filter(Boolean).join(' '), 1800) || 'Cua 拒绝了本次操作。');
   }
   if (body !== undefined) return body;
@@ -40,17 +40,7 @@ function compactDescription(tool) {
 
 function nativeArgs(name, raw, canSee) {
   const args = { ...raw };
-  if (name === 'run_steps') {
-    if (!Array.isArray(args.steps) || !args.steps.length || args.steps.length > 64) throw new Error('run_steps 需要 1 到 64 个步骤。');
-    for (const step of args.steps) {
-      const tool = step.tool || Object.keys(step).find(key => native.includes(key));
-      if (tool === 'launch_app' || Object.hasOwn(step, 'launch_app')) throw new Error('请在 run_steps 外单独启动应用，以便检查系统默认浏览器。');
-      if (tool === 'run_steps') throw new Error('不支持嵌套 run_steps。');
-      if (tool) nativeArgs(tool, step.args || step[tool] || step, canSee);
-    }
-    if (args.observe) args.observe = nativeArgs('observe', args.observe, canSee);
-  }
-  if (!canSee && ['observe', 'verify_state'].includes(name)) args.include_screenshot = false;
+  if (!canSee && name === 'verify_state') args.include_screenshot = false;
   if (name === 'list_windows' && !args.pid && !args.app) throw new Error('请用 app 或 pid 筛选目标应用。');
   if (name === 'get_window_state') {
     if (!args.pid || !args.window_id) throw new Error('需要 pid 和 window_id，先用 launch_app 或 list_windows。');
@@ -86,8 +76,9 @@ export class CodeMode {
   reflection = '';
   recent = [];
   traces = [];
-  constructor({ driver, url, canSee = true, recipes, log = () => {}, verbose = false, emit, resume, webOptions = {}, fast = false, vision }) {
+  constructor({ driver, url, canSee = true, recipes, log = () => {}, verbose = false, emit, resume, webOptions = {}, fast = false, vision, inputCheck }) {
     this.driver = driver;
+    this.inputCheck = inputCheck;
     this.mode = url ? 'web' : 'desktop';
     this.browser = url ? new Browser(url, fast) : undefined;
     this.webWindow = url ? new WebWindow({ canSee, fast, emit, resume, ...webOptions }) : undefined;
@@ -103,7 +94,7 @@ export class CodeMode {
     this.emit = emit;
   }
 
-  close() { this.screen?.close(); }
+  close() { this.screen?.close(); this.inputCheck?.close(); }
 
   get tool() {
     return {
@@ -135,12 +126,23 @@ export class CodeMode {
     const dispatch = async (name, args, subSignal) => {
       subSignal.throwIfAborted();
       if (++count > 80) throw new Error('每段脚本最多 80 次底层调用，请分批继续。');
+      args = backgroundArgs(name, args, this.canSee);
       if (this.driver.catalog.get(name)?.inputSchema?.properties?.session) args = { ...args, session: this.session };
       const write = !isRead(name);
       return this.queue.run(name, args, subSignal, async () => {
         if (this.blocked) throw new Error(this.blocked);
         if (this.reviewing && write) throw new Error('当前查看历史截图，请先回读实际窗口，再执行操作。');
         if (write && this.uncertainWrite) throw new Error('上一次操作结果不确定，请先回读目标界面，避免重复输入。');
+        const targetPID = name === 'launch_app' ? this.webWindow?.browser?.pids?.[0] : args.target?.pid ?? args.pid;
+        if (write && targetPID && this.inputCheck) {
+          try { await this.inputCheck.check(targetPID, subSignal); }
+          catch (error) {
+            subSignal.throwIfAborted();
+            this.blocked = error.message;
+            throw error;
+          }
+          subSignal.throwIfAborted();
+        }
         calls.push(name);
         this.emit?.({ type: 'action', number, name, ...(scanIndex && { scanned: scanIndex }), ...(this.webWindow && { operation: operations.at(-1) }) });
         this.stats.calls++;
@@ -156,6 +158,12 @@ export class CodeMode {
         try {
           const data = await retryRead(name, async () => {
             raw = await this.driver.call(name, args, subSignal);
+            const body = raw.structuredContent;
+            if (write && (body?.self_activation_suppressed === false || body?.route === 'global_input' || body?.user_disturbance ||
+                body?.delivery?.mode === 'foreground' || body?.refusal?.code === 'user_busy' || body?.error?.code === 'user_busy')) {
+              this.blocked = '目标应用正在使用或无法保持后台操作，已停止。请核对当前窗口。';
+              throw new Error(this.blocked);
+            }
             if (raw.structuredContent?.degraded_reason === 'screen_locked') throw new Error('screen_locked');
             const data = unwrap(raw);
             if (['app_unresponsive', 'ax_app_launching'].includes(data?.degraded_reason)) {
@@ -163,7 +171,7 @@ export class CodeMode {
             }
             return data;
           }, subSignal, this.log);
-          const frame = raw.content?.find(item => item.type === 'image' && /^(image\/png|image\/jpeg|image\/webp)$/.test(item.mimeType));
+          const frame = this.canSee && raw.content?.find(item => item.type === 'image' && /^(image\/png|image\/jpeg|image\/webp)$/.test(item.mimeType));
           const ref = args.tab_id || (args.pid + '/' + args.window_id);
           // 网页模式的原始整窗内容只传给受信任的本地适配器，严禁直接进入工具结果。
           if (this.webWindow) return { data, frame };
@@ -196,6 +204,12 @@ export class CodeMode {
           return data;
         } catch (e) {
           failed = true;
+          if (write && /\b(minimized_or_hidden_window|user_busy)\b/i.test(e.message)) {
+            this.blocked = /minimized_or_hidden_window/i.test(e.message) ?
+              '目标窗口已最小化或隐藏，后台输入被拒绝。请展开目标窗口后重试，可以让其他窗口挡在前面。' :
+              '你正在操作目标应用，已停止输入。请核对窗口后再继续。';
+            throw new Error(this.blocked);
+          }
           if (/\bscreen_locked\b/i.test(e.message) || raw?.structuredContent?.refusal?.reason === 'screen_locked') {
             frames.clear();
             this.blocked = 'Mac 已锁屏或正在显示屏幕保护程序，已停止操作。解锁后请检查当前进度再继续。';
@@ -361,7 +375,7 @@ export class CodeMode {
       if (res.value !== undefined) parts.push(encode(res.value));
     } else {
       this.stats.failures++;
-      parts.unshift('脚本失败 ' + clean(res.error.message) + '。保留前面可能已发生的操作，检查状态后再继续。');
+      parts.unshift('脚本失败 ' + clean(res.error.message).replace(/。$/, '') + '。保留前面可能已发生的操作，检查状态后再继续。');
     }
     const images = this.blocked ? [] : [...frames.values()].slice(-3);
     this.stats.images += images.length;

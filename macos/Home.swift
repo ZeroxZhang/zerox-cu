@@ -120,7 +120,7 @@ struct WindowBar: View {
             Button { app.panel = .preferences } label: {
                 HStack(spacing: 7) {
                     Image(systemName: "bolt.fill").font(.system(size: 13)).foregroundStyle(Color.brand)
-                    Text("DeepSeek Flash").font(.system(size: 13.5, weight: .semibold))
+                    Text(app.model.title).font(.system(size: 13.5, weight: .semibold)).lineLimit(1).frame(maxWidth: 200)
                     if !app.isRunning {
                         Divider().frame(height: 13)
                         Text(app.reasoning.title).font(.system(size: 12)).foregroundStyle(.secondary)
@@ -202,6 +202,7 @@ struct NewTask: View {
     @LocalState private var accessInfo = false
 
     private var isWeb: Bool { app.draft.mode == .web }
+    private var isolated: Bool { isWeb && app.draft.browser == .isolated }
     private var invalid: Bool { isWeb && !app.draft.url.isEmpty && app.draft.address == nil }
 
     var body: some View {
@@ -211,8 +212,20 @@ struct NewTask: View {
                     .shadow(color: Color.black.opacity(0.11), radius: 9, y: 5)
                     .accessibilityHidden(true)
                 Text("想让电脑做什么？").font(.system(size: 30, weight: .bold)).foregroundStyle(Color.ink)
-                Text("说出目标，查看每一步，也可以接着追问。")
-                    .font(.system(size: 14)).foregroundStyle(.secondary)
+                if let message = app.reminder {
+                    Button { app.panel = .environment } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "exclamationmark.circle")
+                            Text(message).lineLimit(1)
+                            Text("查看设置").fontWeight(.medium)
+                            Image(systemName: "chevron.right").font(.caption)
+                        }.foregroundStyle(.orange).font(.system(size: 13))
+                    }.buttonStyle(.plain).help(message)
+                } else {
+                    Label(isWeb && !isolated ? "浏览器打开新窗口时可能切到前台。要保持焦点，请选「独立后台窗口」。" :
+                            "使用后台输入。检测到你在操作目标应用时会停止。", systemImage: "cursorarrow")
+                        .font(.system(size: 13)).foregroundStyle(.secondary)
+                }
             }.frame(maxWidth: .infinity).padding(.bottom, 24)
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
@@ -223,11 +236,14 @@ struct NewTask: View {
                         }
                     Spacer()
                     if isWeb {
-                        if let icon = app.browser.icon {
-                            Image(nsImage: icon).resizable().frame(width: 22, height: 22)
-                        }
-                        Text(app.browser.name + " · 系统默认")
-                            .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
+                        if !isolated, let icon = app.browser.icon {
+                            Image(nsImage: icon).resizable().frame(width: 20, height: 20)
+                        } else { Image(systemName: "macwindow").foregroundStyle(.secondary) }
+                        Picker("浏览器", selection: $app.draft.browser) {
+                            Text(app.browser.name + " · 系统默认").tag(WebMode.system)
+                            Text("独立后台窗口").tag(WebMode.isolated)
+                        }.pickerStyle(.menu).labelsHidden().frame(width: 194)
+                            .help("系统默认浏览器沿用原登录状态。独立后台窗口使用临时 WebKit 会话。")
                     } else {
                         Label("本机应用", systemImage: "desktopcomputer").foregroundStyle(.secondary)
                             .font(.system(size: 12, weight: .medium))
@@ -275,7 +291,9 @@ struct NewTask: View {
                         VStack(alignment: .leading, spacing: 9) {
                             Text("完全访问").font(.headline)
                             Text("zerox-cu 会连续操作授权的应用，不会逐步询问。只运行可信任务，已完成的操作无法通过停止任务撤回。")
-                            Text(isWeb ? "网页任务会在系统默认浏览器中打开任务窗口，可能使用你的登录状态。任务结束后保留页面供你核对。" : "桌面任务能操作已登录的原生应用，并读取指定窗口。")
+                            Text(isolated ? "任务使用独立的 WebKit 窗口，不共享浏览器登录信息。关闭窗口会结束本次网页会话。" :
+                                isWeb ? "网页任务会在系统默认浏览器中打开任务窗口，可能使用你的登录状态。浏览器新建窗口时可能短暂切到前台。" :
+                                "桌面任务能操作已登录的原生应用，并读取指定窗口。")
                         }.font(.system(size: 13)).lineSpacing(3).padding(18).frame(width: 318)
                     }
                     Spacer()
@@ -285,10 +303,12 @@ struct NewTask: View {
                     }
                     Button { app.start() } label: {
                         HStack(spacing: 10) {
-                            Text("开始执行")
+                            Text(!app.testing && app.requiredIssue != nil ? "完成设置" : "开始执行")
                             Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold))
                         }
-                    }.buttonStyle(CallToAction()).disabled(!app.canStart).help("开始执行  ⌘↩").accessibilityLabel("开始执行")
+                    }.buttonStyle(CallToAction()).disabled(!app.canStart)
+                        .help(app.requiredIssue == nil ? "开始执行  ⌘↩" : "打开环境检查，保留当前任务")
+                        .accessibilityLabel(app.requiredIssue == nil ? "开始执行" : "完成设置")
                 }
             }
             .padding(19)
@@ -299,7 +319,8 @@ struct NewTask: View {
 
             HStack(spacing: 6) {
                 Image(systemName: "hand.raised").font(.system(size: 12)).accessibilityHidden(true)
-                Text(isWeb ? "可能沿用默认浏览器的登录状态。任务和网页内容会发送给 DeepSeek。" : "任务和目标窗口内容会发送给 DeepSeek。执行期间不逐步询问。")
+                Text((isolated ? "独立会话，不共享浏览器登录状态。" : isWeb ? "可能沿用浏览器登录状态。" : "执行期间不逐步询问。") + "任务和目标窗口内容可能发送到 " + app.model.destination + "。")
+                    .lineLimit(2).truncationMode(.middle)
             }.font(.system(size: 12)).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 13)
 
             HStack(spacing: 14) {
@@ -312,8 +333,12 @@ struct NewTask: View {
                     app.prepare(.calculator)
                     focus = .task
                 }
-                Sample(title: "查询 MacBook Pro 起售价", detail: "网页  ·  Apple 中国官网", symbol: app.browser.app.flatMap { Bundle(url: $0)?.bundleIdentifier } ?? "globe", color: .brand) {
-                    app.prepare(.apple)
+                Sample(title: "查询 MacBook Pro 起售价", detail: "网页  ·  Apple 中国官网",
+                       symbol: app.draft.browser == .isolated ? "globe" : app.browser.app.flatMap { Bundle(url: $0)?.bundleIdentifier } ?? "globe",
+                       color: .brand) {
+                    var sample = Draft.apple
+                    sample.browser = app.draft.browser
+                    app.prepare(sample)
                     focus = .task
                 }
             }

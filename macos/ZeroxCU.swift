@@ -57,6 +57,7 @@ struct MainWindow: View {
         window.contentView = NSHostingView(rootView: MainWindow(app: app))
         window.center()
         window.makeKeyAndOrderFront(nil)
+        app.loadKey()
         app.diagnose()
         if app.reasoning == .off || app.reasoning == .low {
             DispatchQueue.global(qos: .utility).async {
@@ -70,6 +71,12 @@ struct MainWindow: View {
                 try? warmup.run()
             }
         }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        guard app.recheckOnReturn, !app.testing, !app.isRunning else { return }
+        app.recheckOnReturn = false
+        app.diagnose()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

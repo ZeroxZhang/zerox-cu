@@ -4,15 +4,14 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
+import { findDriver, verifyDriver } from './installation.mjs';
 
-export const app = '/Applications/CuaDriver.app';
-export const executable = app + '/Contents/MacOS/cua-driver';
 export const env = Object.fromEntries(['HOME', 'PATH', 'USER', 'LOGNAME', 'TMPDIR', 'LANG', 'LC_ALL', '__CF_USER_TEXT_ENCODING']
   .filter(k => process.env[k]).map(k => [k, process.env[k]]));
 const file = fileURLToPath(import.meta.url);
 const run = promisify(execFile);
 
-export async function stopPrivate(dir) {
+export async function stopPrivate(dir, app) {
   if (!/^\/private\/tmp\/zerox-cu-[a-zA-Z0-9]{6}$/.test(dir)) throw new Error('专用目录无效。');
   const info = await lstat(dir).catch(() => null);
   if (!info) return;
@@ -22,6 +21,11 @@ export async function stopPrivate(dir) {
   const pid = (await readFile(pidfile, 'utf8').catch(() => '')).trim();
   if ((await lstat(socket).catch(() => null))?.isSocket()) {
     if (!/^[1-9]\d*$/.test(pid)) throw new Error('没有有效的驱动进程编号，未停止其他实例。');
+    if (!app) {
+      app = findDriver();
+      await verifyDriver(app);
+    }
+    const executable = join(app, 'Contents/MacOS/cua-driver');
     const args = ['stop', '--socket', socket, '--expected-pid', pid];
     try { await run(executable, args, { env, timeout: 8000 }); } catch {
       if (await lstat(socket).catch(() => null)) throw new Error('驱动尚未退出，可执行 cua-driver ' + args.join(' '));

@@ -123,8 +123,9 @@ export class Browser {
       const url = httpUrl(arg, this.location || this.url);
       result = await call('browser_navigate', { ...target, url });
     } else if (name === 'click') {
+      if (arg?.foreground || (arg?.delivery_mode && arg.delivery_mode !== 'background')) throw new Error('网页任务仅允许后台点击。');
       const pos = typeof arg === 'string' ? { ref: arg } : arg?.ref ? { ref: arg.ref } : toCSS(this.shot, arg || {});
-      result = await call('browser_click', { ...target, ...pos, delivery_mode: arg?.foreground ? 'foreground' : 'background' });
+      result = await call('browser_click', { ...target, ...pos, delivery_mode: 'background' });
     } else if (name === 'type') {
       result = await call('browser_type', { ...target, ref: arg.ref, text: arg.text, replace: arg.replace !== false });
     } else if (name === 'scroll') {
