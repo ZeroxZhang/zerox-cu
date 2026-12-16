@@ -1,0 +1,339 @@
+import SwiftUI
+
+struct RunView: View {
+    @ObservedObject var app: Workspace
+    @ObservedObject var run: Run
+    @LocalState private var expanded = false
+    @LocalState private var copied = false
+    @LocalState private var planOpen = false
+    @LocalState private var details = true
+    @LocalState private var selectedFrame: UUID?
+    @FocusState private var replying: Bool
+    private var shown: PreviewFrame? { run.frames.first { $0.id == selectedFrame } ?? run.frames.last }
+    private var web: Bool { run.draft.mode == .web }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            bar
+            Divider()
+            if expanded, let item = shown {
+                VStack(spacing: 10) {
+                    preview(item.image, large: true)
+                    frameNavigation
+                }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                GeometryReader { size in
+                    HStack(spacing: 0) {
+                        VStack(spacing: 0) {
+                            conversation
+                            composer
+                        }
+                        .frame(maxWidth: .infinity)
+                        if details {
+                            Divider()
+                            inspector.frame(width: min(510, max(314, size.size.width * 0.42)))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var bar: some View {
+        HStack(spacing: 9) {
+            if web, let icon = app.browser.icon {
+                Image(nsImage: icon).resizable().frame(width: 21, height: 21)
+            } else { Image(systemName: run.draft.mode.symbol).foregroundStyle(.secondary) }
+            Text(web ? run.browserName ?? app.browser.name : "桌面应用")
+                .font(.system(size: 13, weight: .medium)).lineLimit(1)
+            if web {
+                Text("·").foregroundStyle(.secondary)
+                Text(run.site).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+            TimelineView(.periodic(from: run.started, by: 1)) { context in
+                let seconds = max(0, Int((run.finished ?? context.date).timeIntervalSince(run.started)))
+                Text(String(format: "%02d:%02d", seconds / 60, seconds % 60))
+                    .font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
+            }
+            if run.state.live {
+                Button { app.stop() } label: {
+                    Label("停止任务", systemImage: "stop.fill")
+                }.buttonStyle(CallToAction(destructive: true)).disabled(run.state == .stopping)
+                    .help("停止任务  ⌘.").accessibilityLabel("停止任务")
+            } else {
+                Button { app.prepare(run.draft) } label: {
+                    Label("编辑任务", systemImage: "square.and.pencil").padding(.horizontal, 9).frame(height: 29)
+                }.buttonStyle(SoftButton(fill: Color.tintBase)).help("编辑后作为新任务开始")
+            }
+            if expanded {
+                Button { expanded = false } label: { Label("收起截图", systemImage: "arrow.down.right.and.arrow.up.left") }
+                    .buttonStyle(.bordered).keyboardShortcut(.cancelAction)
+            } else {
+                Button { withAnimation(.easeInOut(duration: 0.16)) { details.toggle() } } label: {
+                    Image(systemName: "sidebar.right").font(.system(size: 16))
+                        .foregroundStyle(details ? Color.brand : .secondary).frame(width: 30, height: 29)
+                }.buttonStyle(SoftButton()).help("显示或隐藏执行过程").accessibilityLabel("切换执行过程")
+            }
+        }
+        .padding(.horizontal, 19).frame(height: 55)
+    }
+
+    private var conversation: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    ForEach(run.past) { pair in
+                        question(pair.request)
+                        assistant
+                        Text(markdown(pair.response)).font(.system(size: 15)).lineSpacing(5).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Divider()
+                    }
+                    question(run.draft.trimmed).id("current")
+                    assistant
+                    if run.state.live {
+                        HStack(spacing: 9) {
+                            ProgressView().controlSize(.small)
+                            Text(run.phase).font(.system(size: 14, weight: .medium))
+                            Spacer()
+                            if run.steps > 0 { Text("第 \(run.steps) 步").font(.callout).foregroundStyle(.secondary) }
+                        }
+                        .padding(13).background(Color.brand.opacity(0.065), in: RoundedRectangle(cornerRadius: 12))
+                    } else { answer }
+                }
+                .padding(.horizontal, 23).padding(.vertical, 24)
+                .frame(maxWidth: 820, alignment: .leading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .onAppear { if !run.past.isEmpty { DispatchQueue.main.async { proxy.scrollTo("current", anchor: .top) } } }
+            .onChange(of: run.state) { _, outcome in
+                if !outcome.live && !run.past.isEmpty { DispatchQueue.main.async { proxy.scrollTo("current", anchor: .top) } }
+            }
+        }
+    }
+
+    private func question(_ text: String) -> some View {
+        Text(text).font(.system(size: 15)).lineSpacing(4).textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 15).padding(.vertical, 12)
+            .background(Color.brand.opacity(0.095), in: RoundedRectangle(cornerRadius: 16))
+            .padding(.leading, 22).frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private var assistant: some View {
+        HStack(spacing: 7) {
+            Image(nsImage: NSApplication.shared.applicationIconImage).resizable().frame(width: 28, height: 28)
+            Text("zerox-cu").font(.system(size: 15, weight: .semibold, design: .monospaced)).tracking(-0.45)
+        }.padding(.bottom, -12)
+    }
+
+    @ViewBuilder private var composer: some View {
+        VStack(spacing: 8) {
+            if run.canContinue || run.state.live {
+                VStack(spacing: 9) {
+                    ZStack(alignment: .topLeading) {
+                        TextEditor(text: $run.reply).font(.system(size: 14.5)).lineSpacing(4)
+                            .scrollContentBackground(.hidden).frame(height: 44).padding(.horizontal, -4)
+                            .focused($replying).accessibilityLabel("继续提问")
+                        if run.reply.isEmpty {
+                            Text(run.state.live ? "可以先写下一步，完成后发送…" : "继续提问，或告诉我下一步要做什么…")
+                                .font(.system(size: 14)).foregroundStyle(.secondary).allowsHitTesting(false)
+                        }
+                    }
+                    HStack {
+                        Label(web ? "继续使用当前任务窗口" : "继续当前对话", systemImage: web ? "globe" : "bubble.left.and.bubble.right")
+                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                        Spacer()
+                        if run.reply.utf16.count > 32000 { Text("内容过长").foregroundStyle(.orange) }
+                        Button { app.followUp(run) } label: {
+                            Image(systemName: "arrow.up").font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Color.onBrand).frame(width: 33, height: 33)
+                        }
+                        .buttonStyle(SoftButton(fill: .brand, radius: 17))
+                        .disabled(!run.canContinue || run.reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || run.reply.utf16.count > 32000)
+                        .accessibilityLabel("发送追问").help("发送追问  ⌘↩")
+                    }
+                }
+                .padding(14).background(Color.surface, in: RoundedRectangle(cornerRadius: 17))
+                .overlay(RoundedRectangle(cornerRadius: 17).stroke(replying ? Color.brand.opacity(0.5) : Color.stroke))
+                .shadow(color: .black.opacity(0.045), radius: 9, y: 3)
+                Text(run.state.live ? "完全访问 · 执行中请勿切换目标页面或窗口。" : web ? "保留任务页面即可追问。页面发生变化时会停止操作。" : "会带上最近的对话，重新核对应用状态。")
+                    .font(.system(size: 11.5)).foregroundStyle(.secondary)
+            } else {
+                HStack {
+                    Text("再次执行前请先核对目标界面。").font(.callout).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("新建任务") { app.prepare() }.buttonStyle(.bordered)
+                }
+            }
+        }.frame(maxWidth: 820).padding(.horizontal, 19).padding(.top, 8).padding(.bottom, 16)
+    }
+
+    private var inspector: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack {
+                Text("画面预览").font(.system(size: 14, weight: .semibold))
+                Spacer()
+                frameNavigation
+            }
+            if let item = shown {
+                preview(item.image, large: false).frame(height: 216)
+            } else {
+                VStack(spacing: 11) {
+                    Image(systemName: "rectangle.dashed").font(.system(size: 26))
+                    Text(run.state.live ? "等待目标界面" : "本次没有返回截图").font(.callout)
+                }
+                .foregroundStyle(.secondary).frame(maxWidth: .infinity).frame(height: 163)
+                .background(Color.tintBase, in: RoundedRectangle(cornerRadius: 12))
+            }
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 17) {
+                    if !run.plan.isEmpty {
+                        DisclosureGroup("任务计划", isExpanded: $planOpen) {
+                            VStack(alignment: .leading, spacing: 7) {
+                                ForEach(Array(run.plan.enumerated()), id: \.offset) { index, item in
+                                    Text("\(index + 1).  \(item)").font(.system(size: 13)).textSelection(.enabled)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 7)
+                        }.font(.headline)
+                    }
+                    timeline
+                }.padding(.vertical, 3)
+            }.scrollBounceBehavior(.basedOnSize)
+        }.padding(.horizontal, 17).padding(.top, 17).padding(.bottom, 8).background(Color.brand.opacity(0.026))
+    }
+
+    @ViewBuilder private var frameNavigation: some View {
+        if let item = shown, let i = run.frames.firstIndex(where: { $0.id == item.id }) {
+            HStack(spacing: 4) {
+                Button { selectedFrame = run.frames[max(0, i - 1)].id } label: {
+                    Image(systemName: "chevron.left").frame(width: 23, height: 24)
+                }.buttonStyle(SoftButton()).disabled(i == 0).accessibilityLabel("上一张截图")
+                Text(item.reviewScreen.map { "历史 · 第 \($0) 屏" } ?? "第 \(item.step) 步").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                Button {
+                    selectedFrame = i + 1 < run.frames.count - 1 ? run.frames[i + 1].id : nil
+                } label: {
+                    Image(systemName: "chevron.right").frame(width: 23, height: 24)
+                }.buttonStyle(SoftButton()).disabled(i == run.frames.count - 1).accessibilityLabel("下一张截图")
+            }
+        }
+    }
+
+    private var answer: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack(spacing: 8) {
+                StepIcon(state: run.state).font(.system(size: 17))
+                Text(run.state.label).font(.system(size: 15, weight: .semibold))
+                if run.steps > 0 { Text("·  \(run.steps) 步").foregroundStyle(.secondary) }
+                Spacer()
+                if let answer = run.answer {
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(answer, forType: .string)
+                        copied = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { copied = false }
+                    } label: {
+                        Label(copied ? "已复制" : "复制结果", systemImage: copied ? "checkmark" : "doc.on.doc")
+                            .padding(.horizontal, 7).frame(height: 26)
+                    }.buttonStyle(SoftButton()).foregroundStyle(Color.brand)
+                }
+            }
+            if let result = run.answer {
+                Text(markdown(result)).font(.system(size: 15)).lineSpacing(5).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            } else if run.state == .stopped {
+                Text("不会继续操作。停止前完成的操作仍然有效。").font(.body).foregroundStyle(.secondary)
+            } else if let issue = run.issue {
+                Text(issue).font(.body).textSelection(.enabled).lineSpacing(4)
+                Button("检查运行环境") { app.panel = .environment }.buttonStyle(.link)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+    }
+
+    func markdown(_ value: String) -> AttributedString {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        let display = value.replacingOccurrences(of: #"(?m)^([ \t]*)[-*] "#, with: "$1• ", options: .regularExpression)
+        guard var text = try? AttributedString(markdown: display, options: options) else { return AttributedString(value) }
+        for run in text.runs where run.link != nil && !["https", "http"].contains(run.link?.scheme?.lowercased()) {
+            text[run.range].link = nil
+        }
+        return text
+    }
+
+    private var timeline: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("执行记录").font(.headline)
+                Spacer()
+                let turns = run.turns > 0 ? "\(run.turns) 轮模型  ·  " : ""
+                Text(turns + "\(run.totalCalls) 次操作  ·  \(run.totalImages) 张回传图")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
+            }
+            if run.history.isEmpty {
+                Text(run.state.live ? "操作完成后会显示在这里。" : "没有已完成的步骤。")
+                    .font(.callout).foregroundStyle(.secondary).padding(.vertical, 10)
+            }
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(run.history.reversed()) { entry in
+                    HStack(alignment: .top, spacing: 10) {
+                        VStack(spacing: 3) {
+                            Group {
+                                if let n = entry.number { Text(String(n)).monospacedDigit() }
+                                else { Image(systemName: "info") }
+                            }.font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(entry.failed ? Color.orange : Color.brand)
+                                .frame(width: 23, height: 23)
+                                .background((entry.failed ? Color.orange : Color.brand).opacity(0.1), in: Circle())
+                            if entry.id != run.history.first?.id { Rectangle().fill(Color.stroke).frame(width: 1) }
+                        }
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(alignment: .top, spacing: 6) {
+                                Text(entry.text).font(.system(size: 13.5, weight: .medium)).lineSpacing(3)
+                                    .textSelection(.enabled).help(entry.actions ?? entry.text)
+                                Spacer(minLength: 0)
+                                if let frame = run.frames.first(where: { $0.step == entry.number }) {
+                                    Button {
+                                        selectedFrame = frame.id == run.frames.last?.id ? nil : frame.id
+                                    } label: {
+                                        Image(systemName: "photo").font(.system(size: 12, weight: .medium))
+                                            .frame(width: 22, height: 18)
+                                            .foregroundStyle(shown?.id == frame.id ? Color.brand : .secondary)
+                                    }.buttonStyle(SoftButton()).help("预览这一步的画面")
+                                        .accessibilityLabel("查看第 \(frame.step) 步截图")
+                                }
+                            }
+                            if let title = entry.page, !title.isEmpty {
+                                Text(title).font(.system(size: 12)).foregroundStyle(.secondary)
+                                    .lineLimit(1).help(title)
+                            }
+                            if let details = entry.details {
+                                Text((entry.failed ? "操作遇阻  ·  " : "") + details).font(.caption)
+                                    .foregroundStyle(entry.failed ? Color.orange : Color.secondary)
+                            }
+                        }.padding(.top, 2).padding(.bottom, 16).frame(maxWidth: .infinity, alignment: .leading)
+                    }.fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    func preview(_ image: NSImage, large: Bool) -> some View {
+        Button { expanded.toggle() } label: {
+            Image(nsImage: image)
+                .resizable().scaledToFit().padding(web ? 3 : 9)
+                .frame(maxWidth: .infinity, maxHeight: large ? .infinity : 216)
+                .frame(minHeight: large ? 280 : 216)
+                .background(Color.tintBase)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: large ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 12, weight: .semibold)).frame(width: 27, height: 27)
+                        .background(.regularMaterial, in: Circle()).padding(8)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 12)).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(large ? "缩小截图" : "放大截图")
+    }
+}

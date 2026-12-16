@@ -1,0 +1,117 @@
+import { Agent } from '@earendil-works/pi-agent-core';
+import { createHash, randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { answerText, clean } from './model.mjs';
+import { transient } from './queue.mjs';
+import { compact, userMessage } from './context.mjs';
+import { instructions, visualPlan, scanLimit } from './prompt.mjs';
+
+export function enforcePTC(payload) {
+  if (payload.tools?.length !== 1 || payload.tools[0].function?.name !== 'run_script') {
+    throw new Error('请求的工具列表不符合 PTC 要求，已停止。');
+  }
+}
+
+// 镜像、画布等窗口的 AX 文字可能一直相同。忽略每轮变化的定位编号，但保留真实像素变化。
+export function resultKey(results) {
+  const hash = createHash('sha256');
+  for (const result of results) {
+    for (const part of result.content) {
+      if (part.type === 'image') hash.update(part.data);
+      if (part.type === 'text') hash.update(part.text.replace(/s[0-9a-f]{8}|p\d+:|bc-[a-z0-9-]+/g, '#'));
+    }
+  }
+  return hash.digest('base64');
+}
+
+export async function runTask({ runtime, connection, task, intent = task, signal, thinking = 'high', maxTurns = 100, log = () => {} }) {
+  let turns = 0, recovery = 0, premature = 0, errors = 0, force = false, repeats = 0;
+  let previous = '', singleScrolls = 0;
+  runtime.visualPlan = runtime.screen ? visualPlan(intent) : undefined;
+  runtime.compare = runtime.visualPlan === 'compare';
+  runtime.scanLimit = runtime.compare ? scanLimit(intent) : undefined;
+  const sessionId = randomUUID();
+  const agent = new Agent({
+    initialState: { model: connection.model, tools: [runtime.tool], systemPrompt: instructions(runtime), thinkingLevel: thinking },
+    streamFn: connection.stream,
+    sessionId, toolExecution: 'sequential',
+    onPayload: enforcePTC,
+    onResponse: ({ status }) => {
+      if (status === 429 || status >= 500) log('模型服务 HTTP ' + status + '，按退避策略重试。');
+    },
+    prepareRequest: async ({ context }, abortSignal) => {
+      const messages = await compact(context.messages, { signal: abortSignal, runtime, summarize: connection.summarize, sessionId, log, force });
+      force = false;
+      agent.state.messages = messages;
+      return { context: { ...context, messages } };
+    },
+    finishTurn: ({ message, toolResults }) => {
+      turns++;
+      if (message.stopReason === 'aborted' || message.stopReason === 'error') return;
+      if (runtime.blocked || turns >= maxTurns) return { action: 'end' };
+      if (!toolResults.length) {
+        const answer = answerText(message);
+        if (/^BLOCKED\b/i.test(answer)) return;
+        if ((!runtime.observed || runtime.pendingVerification || !answer || message.stopReason === 'length') && premature++ < 2) {
+          agent.steer(userMessage('还缺少完成证据。先用 run_script 读取指定目标的最新实际界面，核实结果再答复。确实受阻时用 BLOCKED 开头。'));
+        }
+        return;
+      }
+      const bad = toolResults.some(r => r.isError || r.details?.failed);
+      errors = bad ? errors + 1 : 0;
+      const fingerprint = resultKey(toolResults);
+      repeats = previous === fingerprint ? repeats + 1 : 0;
+      previous = fingerprint;
+      if (errors >= 5 || repeats >= 5) return { action: 'end' };
+      const movements = toolResults.flatMap(r => r.details?.calls || []).filter(name => name === 'scroll' || name === 'drag');
+      singleScrolls = movements.length === 1 ? singleScrolls + 1 : 0;
+      if (runtime.compare && !bad && toolResults.some(r => r.details?.scanned >= 3)) {
+        agent.steer(userMessage('以上是实际逐屏截图的回读。已覆盖所需范围就直接比较并回答。需要复核原图请用 return await screen.review(采集序号)，不需要把页面滚回去。若还需点击，先回到该目标的实时画面。'));
+      } else if (runtime.screen?.window && singleScrolls === (runtime.compare ? 1 : 2)) {
+        agent.steer(userMessage(runtime.visualPlan === 'find' ?
+          '若还没找到目标，直接 return await screen.scan({find:"完整名称"})，不要逐屏滑动。仅在用户要求点开普通条目时加 open:true。' :
+          '如还需连续浏览，用一次 return await screen.scan({pages:剩余屏数含当前屏})。它会逐屏识别并保留各屏文字，默认向列表下方浏览。不要为每屏单开脚本。已获得证据就直接回答。'));
+      } else if (turns === (runtime.fast ? 6 : 4) && !runtime.plan.length && errors < 2 && repeats < 2) {
+        agent.steer(userMessage('若目标尚未完成，下一段脚本先用 await plan(["当前阶段及验证条件",...]) 更新剩余计划，然后继续执行。若已核实目标，直接给出结果。'));
+      } else if (errors >= 2 || repeats >= 2 || turns % (runtime.fast ? 10 : 6) === 0) {
+        const reason = errors || repeats ? '有连续错误或重复观察，请检查原因、更新目标和方法，避免重放副作用。' : '进入阶段核对。';
+        agent.steer(userMessage(reason + '用 await reflect("已完成、证据、下一步") 记录进度，必要时更新 plan。若目标已由当前界面验证，直接结束。'));
+      }
+    },
+  });
+  const abort = () => agent.abort();
+  signal?.throwIfAborted();
+  signal?.addEventListener('abort', abort, { once: true });
+  try {
+    await agent.prompt(task);
+    for (;;) {
+      signal?.throwIfAborted();
+      if (runtime.blocked) throw new Error(runtime.blocked);
+      const last = agent.state.messages.at(-1);
+      if (last.role !== 'assistant') {
+        if (errors >= 5 || repeats >= 5) throw new Error('连续操作没有进展，已停止以免重复写入。最后操作 ' + (runtime.recent.at(-1)?.calls.join(', ') || '脚本校验'));
+        throw new Error('达到 ' + maxTurns + ' 轮上限。请先检查界面，再根据需要调整 --max-turns。');
+      }
+      if (last.stopReason !== 'error' && last.stopReason !== 'aborted') {
+        const answer = clean(answerText(last));
+        if (/^BLOCKED\b/i.test(answer)) throw new Error(answer.replace(/^BLOCKED[\s:：-]*/i, ''));
+        if (!runtime.observed || runtime.pendingVerification || !answer || last.stopReason === 'length') {
+          throw new Error('未得到经过界面回读的完整结果，不能确认完成。');
+        }
+        try { await runtime.learn(); } catch (e) { log('任务已结束，保存工具模板失败。' + clean(e.message)); }
+        return { answer, turns, ...runtime.stats };
+      }
+      const error = clean(last.errorMessage || agent.state.errorMessage || '模型请求中断。');
+      const overflow = /context.{0,30}(length|exceed|window|limit)|too many tokens/i.test(error);
+      if (recovery >= 2 || turns >= maxTurns || (!transient(error) && !overflow)) throw new Error(error);
+      force = overflow;
+      log('恢复中断的模型请求，保留工具执行结果。');
+      // 只去掉失败的助手消息。已提交的工具结果保留，禁止由恢复逻辑重放。
+      agent.state.messages = agent.state.messages.slice(0, -1);
+      await delay(800 * 2 ** recovery++, undefined, { signal });
+      await agent.continue();
+    }
+  } finally {
+    signal?.removeEventListener('abort', abort);
+  }
+}

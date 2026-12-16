@@ -1,0 +1,14 @@
+node_modules/
+.env
+.env.*
+.DS_Store
+*.log
+/build/
+*.app/
+*.pem
+*.key
+.credentials.yaml
+auth.json
+*.mov
+*.mp4
+!/assets/zerox-cu-demo.mp4

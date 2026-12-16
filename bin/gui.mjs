@@ -1,0 +1,80 @@
+import { realpathSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { parse } from './zerox-cu.mjs';
+import { withDriver } from '../src/engine.mjs';
+import { Recipes } from '../src/recipes.mjs';
+import { eventStream, readThread } from '../src/ag-ui.mjs';
+import { clean } from '../src/model.mjs';
+
+// 单次运行使用一对私有管道。不给网页、局域网或其它进程开放 HTTP/IPC 控制端口。
+export function requestOptions(input) {
+  if (input?.mode === 'doctor') return parse(['doctor', '--timeout', '60', ...(input.live ? ['--live'] : [])]);
+  if (!['desktop', 'web'].includes(input?.mode) || typeof input.task !== 'string') throw new Error('任务类型或内容无效。');
+  if (input.task.length > 32000) throw new Error('任务超过 32000 个字符，请拆分后执行。');
+  if (input.mode === 'web' && typeof input.url !== 'string') throw new Error('请填写网址。');
+  return parse(['--thinking', String(input.thinking ?? 'off'), '--timeout', String(input.timeout ?? 1800),
+    '--max-turns', String(input.maxTurns ?? 100), '--', input.mode,
+    ...(input.mode === 'web' ? [input.url] : []), input.task]);
+}
+
+export async function dispatch(input, signal, emit, execute = withDriver) {
+  const thread = input.run && readThread(input.run);
+  const opts = requestOptions(thread ? { ...input, task: thread.task } : input);
+  if (thread) {
+    opts.history = thread.history;
+    if (opts.mode === 'web') opts.resume = thread.lease;
+  }
+  const key = input.key?.trim();
+  if (key && !/^sk-[\w-]{8,}$/.test(key)) throw new Error('请检查 DeepSeek API Key 格式。');
+  const auth = key ? { key, source: '本次打开期间' } : undefined;
+  const log = message => {
+    // 不把脚本、参数、AX 树或底层异常原文作为进度日志发送给图形界面。
+    if (/^(重试只读操作|已封装|已压缩|模型服务 HTTP|录屏未授权|恢复中断|任务已结束)/.test(message)) {
+      emit({ type: 'notice', message: clean(message).slice(0, 300) });
+    }
+  };
+  const result = await execute(opts, { signal, emit, auth, log });
+  if (opts.mode !== 'doctor') emit({ type: 'result', answer: clean(result.answer), ...(result.lease && { lease: result.lease }),
+    turns: result.turns, count: result.calls, images: result.images });
+}
+
+async function bridge() {
+  const controller = new AbortController();
+  const abort = () => controller.abort(new Error('已停止任务。'));
+  process.once('SIGTERM', abort);
+  process.once('SIGINT', abort);
+  // 主窗口意外退出也必须停止继续操作。正常运行时窗口会始终保留输入管道。
+  process.stdin.once('end', abort);
+  process.stdout.on('error', abort);
+  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  let emit = event => {
+    if (process.stdout.writable) process.stdout.write(JSON.stringify(event) + '\n');
+  };
+  try {
+    const row = await lines[Symbol.asyncIterator]().next();
+    if (row.done || row.value.length > 512000) throw new Error('无法读取请求。');
+    let input;
+    try { input = JSON.parse(row.value); } catch { throw new Error('任务数据无效。'); }
+    if (input?.run) emit = eventStream(readThread(input.run), emit);
+    let final;
+    await dispatch(input, controller.signal, event => {
+      if (event.type === 'result') final = event;
+      else emit(event);
+    });
+    // 模板浏览和模型请求相互独立。模板目录不可用不能把已完成的任务改成失败。
+    const recipes = await new Recipes().load().catch(() => null);
+    if (recipes) emit({ type: 'recipes', items: recipes.list() });
+    if (final) emit(final);
+  } catch (err) {
+    emit({ type: 'error', message: clean(err.message).replace('调整 --max-turns', '在设置中调整轮数上限') });
+    process.exitCode = 1;
+  } finally {
+    lines.close();
+    process.stdin.destroy();
+  }
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await bridge();
+}
