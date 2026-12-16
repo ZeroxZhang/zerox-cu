@@ -76,15 +76,19 @@ export class CodeMode {
   reflection = '';
   recent = [];
   traces = [];
-  constructor({ driver, url, canSee = true, recipes, log = () => {}, verbose = false, emit, resume, webOptions = {}, fast = false, vision, inputCheck }) {
+  constructor({ driver, url, resume, mode = url || resume ? 'web' : 'desktop', task, canSee = true, recipes,
+    log = () => {}, verbose = false, emit, webOptions = {}, fast = false, vision, inputCheck }) {
     this.driver = driver;
     this.inputCheck = inputCheck;
-    this.mode = url ? 'web' : 'desktop';
-    this.browser = url ? new Browser(url, fast) : undefined;
-    this.webWindow = url ? new WebWindow({ canSee, fast, emit, resume, ...webOptions }) : undefined;
+    this.mode = mode;
+    if (mode === 'web') {
+      this.webWindow = new WebWindow({ canSee, fast, emit, resume, ...webOptions });
+      this.browser = new Browser(resume?.href ?? url, fast, task, !!this.webWindow.picks);
+    } else if (mode === 'desktop') {
+      if (canSee) this.screen = new Screen(vision);
+    } else throw new Error('不支持的任务模式。');
     this.canSee = canSee;
     this.fast = fast;
-    if (!url && canSee) this.screen = new Screen(vision);
     this.resolve = webOptions.resolve || defaultBrowser;
     this.registeredBrowsers = webOptions.registeredBrowsers;
     this.webLock = Promise.resolve();
@@ -115,7 +119,7 @@ export class CodeMode {
     if (this.blocked) throw new Error(this.blocked);
     const number = ++this.stats.scripts;
     const trace = [], calls = [], frames = new Map(), operations = [];
-    let pageTitle, scanned, reviewScreen, scanIndex;
+    let pageTitle, pageHost, scanned, reviewScreen, scanIndex;
     const start = Date.now();
     this.emit?.({ type: 'step', number });
     this.log(number + ' run_script' + (this.verbose ? ' ' + clean(JSON.stringify({ script })) : ''));
@@ -229,7 +233,9 @@ export class CodeMode {
         // 同一个浏览器窗口的读写必须串行，旧的 AX token 会在下一次读取时失效。
         const job = this.webLock.then(async () => {
           const isResume = name === 'open' && !this.browser.started && this.webWindow.resume;
-          operations.push(isResume ? 'resume' : name === 'read' && arg?.query ? 'find' :
+          const isPick = name === 'open' && !this.browser.started && this.browser.attached;
+          const isSearch = name === 'open' && !this.browser.url && !this.browser.attached && typeof arg?.search === 'string';
+          operations.push(isResume ? 'resume' : isPick ? 'attach' : isSearch ? 'search' : name === 'read' && arg?.query ? 'find' :
             name === 'open' && this.browser.started ? 'read' : name);
           // 只向模型交付稳定读取的最后一帧。导航过程中遇到错误时，早先的画面不能作为成功证明。
           let snapshot;
@@ -242,6 +248,7 @@ export class CodeMode {
             this.observed = true;
             this.pendingVerification = this.uncertainWrite = false;
             pageTitle = clean(title || '').slice(0, 110);
+            pageHost = new URL(lease.href).hostname;
             const ref = lease.pid + '/' + lease.window_id;
             if (frame) frames.set(ref, frame);
           }
@@ -384,7 +391,7 @@ export class CodeMode {
     const text = clip(clean(parts.join('\n') || (calls.length ? '已调用 ' + calls.join(', ') : '脚本没有返回值。')), 16000);
     const details = { calls, elapsed: Date.now() - start, images: images.length, failed: !res.ok || failed,
       ...(scanned && { scanned }), ...(reviewScreen && { reviewScreen }) };
-    this.emit?.({ type: 'observed', number, ...details, ...(this.webWindow && { operations, pageTitle }), preview: images.at(-1)?.data });
+    this.emit?.({ type: 'observed', number, ...details, ...(this.webWindow && { operations, pageTitle, pageHost }), preview: images.at(-1)?.data });
     this.recent.push(details);
     if (this.recent.length > 6) this.recent.shift();
     this.log('  ' + (calls.join(' → ') || '本地脚本') + (images.length ? '  ·  ' + images.length + ' 张截图' : '') +

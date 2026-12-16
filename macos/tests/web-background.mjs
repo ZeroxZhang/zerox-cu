@@ -19,7 +19,8 @@ export async function checkWeb({ driver, CodeMode, InputCheck, signal, permissio
     await once(server, 'listening');
     const url = 'http://127.0.0.1:' + server.address().port + '/first';
     const start = resume => new CodeMode({
-      driver, inputCheck: new InputCheck(), fast: true, canSee: permissions.screen_recording, url, resume,
+      driver, inputCheck: new InputCheck(), fast: true, canSee: permissions.screen_recording, mode: 'web', resume,
+      task: resume ? '在原页面继续' : '请查看 ' + url + '。',
       webOptions: { isolated: true, resolve: () => assert.fail('不得访问系统浏览器') },
       emit: event => {
         if (event.type === 'browser' && event.name === '独立后台窗口') pid ??= event.pid;

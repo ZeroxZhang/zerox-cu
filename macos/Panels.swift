@@ -10,20 +10,27 @@ struct Inspector: View {
         case .preferences: return "设置"
         case .tools: return "工具库"
         case .model: return "模型接入"
+        case .tabs: return "已打开的标签页"
         }
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
                 Text(title).font(.system(size: 21, weight: .bold))
+                if page == .preferences,
+                   let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                    Text("zerox-cu \(version)").font(.callout).foregroundStyle(.secondary)
+                        .textSelection(.enabled).accessibilityLabel("应用版本 \(version)")
+                }
                 Spacer()
-                Button(page == .model ? "取消" : "完成") { app.panel = nil }
+                Button(page == .model || page == .tabs ? "取消" : "完成") { app.panel = nil }
             }
             switch page {
             case .preferences: settings
             case .environment: diagnostics
             case .model: ModelPanel(app: app)
             case .tools: library
+            case .tabs: TabPicker(app: app)
             }
         }
         .frame(width: page == .environment || page == .model ? 520 : 475).padding(24)

@@ -6,11 +6,29 @@ struct Recipe: Decodable, Identifiable {
     let steps: [String]
 }
 
+struct WebTab: Decodable, Identifiable, Equatable {
+    let pid, window_id, tab, tabCount: Int
+    let bundle, title, windowKey: String
+    let active: Bool
+    let host, pageKey: String?
+    var id: String { "\(bundle)/\(pid)/\(window_id)/\(tab)" }
+    var state: [String: Any] {
+        var item: [String: Any] = ["pid": pid, "window_id": window_id, "tab": tab, "tabCount": tabCount,
+            "bundle": bundle, "title": title, "windowKey": windowKey, "active": active]
+        item["host"] = host
+        item["pageKey"] = pageKey
+        return item
+    }
+}
+
 struct WebLease: Decodable {
     let pid, window_id, tab, tabCount: Int
     let bundle, href: String
+    var tabs: [WebTab]?
     var state: [String: Any] {
-        ["pid": pid, "window_id": window_id, "tab": tab, "tabCount": tabCount, "bundle": bundle, "href": href]
+        var item: [String: Any] = ["pid": pid, "window_id": window_id, "tab": tab, "tabCount": tabCount, "bundle": bundle, "href": href]
+        item["tabs"] = tabs?.map(\.state)
+        return item
     }
 }
 
@@ -45,6 +63,8 @@ struct Event: Decodable {
     var operation: String?
     var operations: [String]?
     var pageTitle: String?
+    var pageHost: String?
+    var tabs: [WebTab]?
 }
 
 // 窗口消费标准 AG-UI 事件。只有收到 RUN_FINISHED 才把回答标记为已核实。

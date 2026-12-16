@@ -1,4 +1,4 @@
-# 让 Agent 安装 zerox-cu 1.4.0 / Agent installation guide
+# 让 Agent 安装 zerox-cu 1.4.1 / Agent installation guide
 
 [中文](#zh) · [English](#en) · [安装命令 / Install commands](#release) · [源码 / Source](#source) · [README](../README.md)
 
@@ -6,7 +6,7 @@
 
 ## 中文
 
-你正在为当前登录用户安装 zerox-cu。默认使用 [v1.4.0 通用版](https://github.com/ZeroxZhang/zerox-cu/releases/tag/v1.4.0)，支持 macOS 14 及以上的 Apple 芯片和 Intel Mac。应用内置 Node.js、Pi、Vision 辅助程序和命令行，下载版无需 Homebrew、Git、Xcode 或另装 Node.js。
+你正在为当前登录用户安装 zerox-cu。默认使用 [v1.4.1 通用版](https://github.com/ZeroxZhang/zerox-cu/releases/tag/v1.4.1)，支持 macOS 14 及以上的 Apple 芯片和 Intel Mac。应用内置 Node.js、Pi、Vision 辅助程序和命令行，下载版无需 Homebrew、Git、Xcode 或另装 Node.js。
 
 完成标准是应用可以打开，驱动能启动，辅助功能已授权，所选模型已配置。屏幕录制未开启时要明确报告「仅辅助功能树可用」。本机检查通过只能说明配置已找到。用户同意测试 API 后，再确认图片输入和工具调用。不要把待授权、缺密钥或没有实际运行的测试写成通过。
 
@@ -20,7 +20,7 @@
 
 ## English
 
-Install zerox-cu for the signed-in user. Prefer the [v1.4.0 universal release](https://github.com/ZeroxZhang/zerox-cu/releases/tag/v1.4.0) on Apple silicon or Intel Macs running macOS 14 or later. The app includes Node.js, Pi, the Vision helper and the CLI. The download requires no Homebrew, Git, Xcode or separate Node.js installation.
+Install zerox-cu for the signed-in user. Prefer the [v1.4.1 universal release](https://github.com/ZeroxZhang/zerox-cu/releases/tag/v1.4.1) on Apple silicon or Intel Macs running macOS 14 or later. The app includes Node.js, Pi, the Vision helper and the CLI. The download requires no Homebrew, Git, Xcode or separate Node.js installation.
 
 Verify that the app opens, the driver starts, Accessibility is enabled and a model is configured. Report AX-only mode if Screen Recording is off. A local check confirms that a configuration was found. Verify image input and tool calling separately with the user's consent for API usage. Identify pending permissions, missing credentials and tests you did not run.
 
@@ -45,7 +45,7 @@ set -euo pipefail
 os="$(/usr/bin/sw_vers -productVersion)"
 (( ${os%%.*} >= 14 )) || { echo "macOS 14+ required" >&2; exit 1; }
 case "$(uname -m)" in arm64|x86_64) ;; *) exit 1 ;; esac
-version=1.4.0
+version=1.4.1
 app="$HOME/Applications/zerox-cu.app"
 for existing in "$app" /Applications/zerox-cu.app; do
   if [[ -e "$existing" || -L "$existing" ]]; then
@@ -64,7 +64,7 @@ for file in "$zip" SHA256SUMS; do
   /usr/bin/curl -qfsSL --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 15 --max-time 600 "$base/$file" -o "$file"
 done
 digest="$(/usr/bin/awk -v file="$zip" '$2 == file {print $1}' SHA256SUMS)"
-[[ "$digest" == "d6704185dbfff72267a03242b92d43caa204f6e4f957d7847245c6da80e18693" ]] || {
+[[ "$digest" == "c61aadbb8c09706dd8e45793ac5ebd2b17d4d4b1d1e04e450d669d53b95ecb85" ]] || {
   echo "Unexpected release checksum" >&2; exit 1
 }
 printf '%s  %s\n' "$digest" "$zip" | /usr/bin/shasum -a 256 -c -
@@ -137,7 +137,7 @@ With the user’s consent for a potentially billable API call, click Test API Co
 Use this alternative for a local build or if the release is unavailable. If Xcode Command Line Tools are missing, run `xcode-select --install` and wait for the user to complete the system dialog before running Git. For an existing trusted checkout, run just the last command from its root.
 
 ```bash
-git clone --depth 1 --branch v1.4.0 https://github.com/ZeroxZhang/zerox-cu.git
+git clone --depth 1 --branch v1.4.1 https://github.com/ZeroxZhang/zerox-cu.git
 cd zerox-cu
 bash macos/install.sh
 ```
@@ -151,7 +151,7 @@ The script checks macOS and Swift tools. If a usable Node.js 22.19+ or npm is mi
 | `bash macos/install.sh --check` | 只检查安装前提，缺项返回 2 / Preflight only, returns 2 for missing prerequisites |
 | `bash macos/install.sh --no-open` | 安装后不自动打开 / Install without launching |
 | `bash macos/install.sh --skip-driver` | 在应用内稍后安装驱动 / Defer driver setup to the app |
-| `bash macos/install.sh --app "$HOME/Applications/zerox-cu-1.4.0.app"` | 指定新路径，不覆盖旧版 / Use a new destination and preserve the old version |
+| `bash macos/install.sh --app "$HOME/Applications/zerox-cu-1.4.1.app"` | 指定新路径，不覆盖旧版 / Use a new destination and preserve the old version |
 
 同名应用已存在时，安装操作返回 3。工具链需要用户确认时返回 2。其他错误先检查终端输出和网络连接。安装结果不明时检查目标路径和版本，再决定是否重试。
 

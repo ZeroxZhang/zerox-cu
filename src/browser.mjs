@@ -1,15 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
-
-export function httpUrl(raw, base) {
-  const s = String(raw ?? '').trim();
-  if (!s) throw new Error('网页地址不能为空。');
-  const value = s.match(/^\[[^\]]+\]\((https?:\/\/.+)\)$/i)?.[1] || s;
-  const url = new URL(value, base);
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
-    throw new Error('只接受不含登录凭据的 http(s) 网址。');
-  }
-  return url.href;
-}
+import { automaticAddress, httpUrl, taskAddress } from './web-start.mjs';
+export { httpUrl } from './web-start.mjs';
 
 export function pageSummary(state) {
   const { refs = [], content_refs = [], snapshot = {}, screenshot } = state;
@@ -52,7 +43,12 @@ export async function waitWindow(pid, call, signal, initial = []) {
 
 // 网页脚本只见任务标签的语义快照。平台适配器负责把这些动作限定在系统浏览器的任务窗口。
 export class Browser {
-  constructor(url, fast = false) { this.url = httpUrl(url); this.fast = fast; }
+  constructor(url, fast = false, task = '', attached = false) {
+    this.attached = attached;
+    this.url = attached ? undefined : url ? httpUrl(url) : taskAddress(task);
+    this.task = task;
+    this.fast = fast;
+  }
 
   async bind(call, signal, tabId) {
     signal?.throwIfAborted();
@@ -62,9 +58,11 @@ export class Browser {
     return info.tabs;
   }
 
-  async open(call, signal) {
+  async open(call, signal, arg) {
     if (!this.started) {
-      this.target = await call('open_default_browser', { url: this.url });
+      const url = this.attached ? undefined : this.url ?? automaticAddress(arg, this.task);
+      this.target = await call('open_default_browser', { url });
+      this.url = url;
       this.started = true;
       this.transition = { type: 'open' };
     }
@@ -109,7 +107,7 @@ export class Browser {
   }
 
   async invoke(name, arg, call, signal) {
-    if (name === 'open') return this.open(call, signal);
+    if (name === 'open') return this.open(call, signal, arg);
     if (!this.started) throw new Error('请先 return await web.open()。');
     if (name === 'tabs') return this.bind(call, signal);
     if (name === 'selectTab') {

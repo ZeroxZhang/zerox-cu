@@ -2,6 +2,7 @@ import { EventType as Type } from '@ag-ui/core';
 import { EventSchemas, RunAgentInputSchema } from '@ag-ui/core/schemas';
 import { clean } from './model.mjs';
 import { httpUrl } from './browser.mjs';
+import { validateTabs } from './web-tabs.mjs';
 
 // AG-UI 使用本机管道传输。前端的 tools 和 context 不能扩展模型工具权限。
 export function readThread(input) {
@@ -13,6 +14,7 @@ export function readThread(input) {
       messages.at(-1).role !== 'user') throw new Error('该对话包含不支持的操作或消息。');
   const history = messages.slice(0, -1).map(m => ({ role: m.role, content: clean(m.content).slice(0, 3600) }));
   const lease = state?.lease;
+  if (lease?.tabs != null) validateTabs(lease.tabs);
   if (lease && (!history.length || ![lease.pid,lease.window_id,lease.tabCount].every(n => Number.isSafeInteger(n) && n > 0) ||
       !Number.isSafeInteger(lease.tab) || lease.tab < 0 || lease.tab >= lease.tabCount ||
       typeof lease.bundle !== 'string' || httpUrl(lease.href) !== lease.href)) throw new Error('上一次的窗口标识不完整，请新建任务。');

@@ -48,7 +48,7 @@ struct MenuColumn: View {
                         .disabled(app.isRunning && app.active != run.id)
                         .help(run.title)
                         .contextMenu {
-                            Button("编辑任务") { app.prepare(run.draft) }.disabled(app.isRunning)
+                            Button("编辑任务") { app.prepare(run.editableDraft) }.disabled(app.isRunning)
                             Button("移除记录") { app.forget(run.id) }.disabled(run.id == app.active)
                         }
                     }
@@ -200,10 +200,81 @@ struct NewTask: View {
     @FocusState private var focus: Field?
     enum Field { case address, task }
     @LocalState private var accessInfo = false
+    @LocalState private var addingAddress = false
 
     private var isWeb: Bool { app.draft.mode == .web }
     private var isolated: Bool { isWeb && app.draft.browser == .isolated }
-    private var invalid: Bool { isWeb && !app.draft.url.isEmpty && app.draft.address == nil }
+    private var usesTabs: Bool { app.draft.usesTabs }
+    private var startLabel: String {
+        if !app.testing && app.requiredIssue != nil { return "完成设置" }
+        return app.draft.needsTabSelection ? "选择标签页" : "开始执行"
+    }
+    private var showsAddress: Bool { isWeb && !usesTabs && (addingAddress || !app.draft.url.isEmpty) }
+    private var taskPrompt: String {
+        if !isWeb { return "例如，打开计算器，帮我算一下…" }
+        if usesTabs { return app.draft.tabs.count > 1 ? "想对这些标签页做什么？例如，对比它们的内容…" : "想在所选标签页上做什么？" }
+        return app.draft.address == nil ? "想在网上查找或完成什么？也可以直接粘贴链接。" : "想在这个网页上查找或完成什么？"
+    }
+
+    private var tabSelection: some View {
+        let tabs = app.draft.tabs
+        return HStack(spacing: 8) {
+            Button { app.panel = .tabs } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "square.on.square")
+                    Text(tabs.first?.title ?? "").lineLimit(1).truncationMode(.tail)
+                    if tabs.count > 1 { Text("等 \(tabs.count) 个标签页").fixedSize() }
+                    Spacer()
+                    Text("更改").font(.callout)
+                }.padding(.horizontal, 6).frame(height: 30)
+            }.buttonStyle(SoftButton()).help(tabs.map(\.title).joined(separator: "\n"))
+            Button { app.draft.tabs = []; focus = .task } label: {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            }.buttonStyle(.plain).accessibilityLabel("移除已选标签页").help("移除选择，不关闭网页")
+        }
+        .padding(.leading, 5).padding(.trailing, 11).frame(height: 36)
+        .background(Color.tintBase, in: RoundedRectangle(cornerRadius: 9))
+        .padding(.bottom, 13)
+    }
+
+    @ViewBuilder private var webSources: some View {
+        if isWeb && !usesTabs && !showsAddress {
+            if !isolated {
+                Button { app.panel = .tabs } label: {
+                    Label("已打开的标签页", systemImage: "square.on.square")
+                        .font(.system(size: 13, weight: .medium)).padding(.horizontal, 9).frame(height: 28)
+                }.buttonStyle(SoftButton(fill: Color.tintBase)).help("选择一个或多个标签页，在原页面继续操作")
+            }
+            Button { addingAddress = true } label: {
+                Label("指定起始网址", systemImage: "link")
+                    .font(.system(size: 13)).padding(.horizontal, 9).frame(height: 28)
+            }.buttonStyle(SoftButton(fill: Color.tintBase)).padding(.trailing, 5)
+                .help("选填。填写后优先从这个网址开始")
+        }
+    }
+
+    private func removeAddress() {
+        app.draft.url = ""
+        addingAddress = false
+        focus = .task
+    }
+
+    private var addressField: some View {
+        HStack(spacing: 9) {
+            Image(systemName: "link").foregroundStyle(.secondary)
+            TextField("起始网址", text: $app.draft.url, prompt: Text("起始网址（选填）").foregroundStyle(.secondary))
+                .focused($focus, equals: .address).textFieldStyle(.plain).font(.system(size: 14))
+                .accessibilityLabel("起始网址（选填）")
+                .onSubmit { focus = .task }
+                .onAppear { if addingAddress { focus = .address } }
+            Button(action: removeAddress) {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            }.buttonStyle(.plain).accessibilityLabel("移除起始网址").help("清空网址并自动选择网站")
+        }
+        .padding(.horizontal, 11).frame(height: 36)
+        .background(Color.tintBase, in: RoundedRectangle(cornerRadius: 9))
+        .padding(.bottom, 13)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -222,7 +293,8 @@ struct NewTask: View {
                         }.foregroundStyle(.orange).font(.system(size: 13))
                     }.buttonStyle(.plain).help(message)
                 } else {
-                    Label(isWeb && !isolated ? "浏览器打开新窗口时可能切到前台。要保持焦点，请选「独立后台窗口」。" :
+                    Label(usesTabs ? "任务会直接操作所选标签页，执行期间请不要切换或关闭它们。" :
+                            isWeb && !isolated ? "浏览器打开新窗口时可能切到前台。要保持焦点，请选「独立后台窗口」。" :
                             "使用后台输入。检测到你在操作目标应用时会停止。", systemImage: "cursorarrow")
                         .font(.system(size: 13)).foregroundStyle(.secondary)
                 }
@@ -232,7 +304,8 @@ struct NewTask: View {
                     ModeChoice(choice: $app.draft.mode)
                         .onChange(of: app.draft.mode) { _, _ in
                             app.browser = .resolve(app.draft.address)
-                            focus = isWeb && app.draft.url.isEmpty ? .address : .task
+                            addingAddress = false
+                            focus = .task
                         }
                     Spacer()
                     if isWeb {
@@ -243,41 +316,28 @@ struct NewTask: View {
                             Text(app.browser.name + " · 系统默认").tag(WebMode.system)
                             Text("独立后台窗口").tag(WebMode.isolated)
                         }.pickerStyle(.menu).labelsHidden().frame(width: 194)
-                            .help("系统默认浏览器沿用原登录状态。独立后台窗口使用临时 WebKit 会话。")
+                            .disabled(usesTabs)
+                            .help(usesTabs ? "移除已选标签页后可切换到独立后台窗口。" : "系统默认浏览器沿用原登录状态。独立后台窗口使用临时 WebKit 会话。")
                     } else {
                         Label("本机应用", systemImage: "desktopcomputer").foregroundStyle(.secondary)
                             .font(.system(size: 12, weight: .medium))
                     }
                 }
-                if isWeb {
-                    HStack(spacing: 9) {
-                        Image(systemName: "link").foregroundStyle(.secondary)
-                        TextField("起始网址", text: $app.draft.url, prompt: Text("输入网址，或直接粘贴网页链接").foregroundStyle(.secondary))
-                            .focused($focus, equals: .address).textFieldStyle(.plain).font(.system(size: 14))
-                            .accessibilityLabel("起始网址").onSubmit { focus = .task }
-                            .onChange(of: app.draft.address?.scheme) { _, _ in app.browser = .resolve(app.draft.address) }
-                        if !app.draft.url.isEmpty {
-                            Button { app.draft.url = "" } label: {
-                                Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
-                            }.buttonStyle(.plain).accessibilityLabel("清空网址")
-                        }
-                    }
-                    .padding(.horizontal, 11).frame(height: 36)
-                    .background(Color.tintBase, in: RoundedRectangle(cornerRadius: 9))
-                    .padding(.top, 13)
-                }
                 ZStack(alignment: .topLeading) {
                     TextEditor(text: $app.draft.task).font(.system(size: 16))
                         .lineSpacing(5).scrollContentBackground(.hidden)
                         .focused($focus, equals: .task).accessibilityLabel("任务描述")
-                        .frame(height: isWeb ? 54 : 103).padding(.horizontal, -4)
+                        .frame(height: showsAddress || usesTabs ? 54 : 103).padding(.horizontal, -4)
                     if app.draft.task.isEmpty {
-                        Text(isWeb ? "想在这个网页上查找或完成什么？" : "例如，打开计算器，帮我算一下…")
+                        Text(taskPrompt)
                             .foregroundStyle(.tertiary).font(.system(size: 16))
                             .padding(.top, 1).padding(.leading, 1).allowsHitTesting(false)
                     }
                 }.padding(.top, 18).padding(.bottom, 8)
+                if showsAddress { addressField }
+                if usesTabs { tabSelection }
                 HStack(spacing: 6) {
+                    webSources
                     Button { accessInfo.toggle() } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "lock.open").font(.system(size: 13))
@@ -291,24 +351,25 @@ struct NewTask: View {
                         VStack(alignment: .leading, spacing: 9) {
                             Text("完全访问").font(.headline)
                             Text("zerox-cu 会连续操作授权的应用，不会逐步询问。只运行可信任务，已完成的操作无法通过停止任务撤回。")
-                            Text(isolated ? "任务使用独立的 WebKit 窗口，不共享浏览器登录信息。关闭窗口会结束本次网页会话。" :
+                            Text(usesTabs ? "任务直接操作你选中的标签页，可能使用登录状态。未选标签页的标题和内容不会交给模型。" :
+                                isolated ? "任务使用独立的 WebKit 窗口，不共享浏览器登录信息。关闭窗口会结束本次网页会话。" :
                                 isWeb ? "网页任务会在系统默认浏览器中打开任务窗口，可能使用你的登录状态。浏览器新建窗口时可能短暂切到前台。" :
                                 "桌面任务能操作已登录的原生应用，并读取指定窗口。")
                         }.font(.system(size: 13)).lineSpacing(3).padding(18).frame(width: 318)
                     }
                     Spacer()
-                    if invalid || app.draft.trimmed.utf16.count > 32000 {
-                        Text(invalid ? "请填写有效的 http(s) 网址" : "任务超过 32000 字符")
+                    if app.draft.invalidAddress || app.draft.trimmed.utf16.count > 32000 {
+                        Text(app.draft.invalidAddress ? "请修改或移除无效网址" : "任务超过 32000 字符")
                             .foregroundStyle(.orange).font(.caption)
                     }
                     Button { app.start() } label: {
                         HStack(spacing: 10) {
-                            Text(!app.testing && app.requiredIssue != nil ? "完成设置" : "开始执行")
+                            Text(startLabel)
                             Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold))
                         }
                     }.buttonStyle(CallToAction()).disabled(!app.canStart)
-                        .help(app.requiredIssue == nil ? "开始执行  ⌘↩" : "打开环境检查，保留当前任务")
-                        .accessibilityLabel(app.requiredIssue == nil ? "开始执行" : "完成设置")
+                        .help(app.requiredIssue == nil ? startLabel + "  ⌘↩" : "打开环境检查，保留当前任务")
+                        .accessibilityLabel(startLabel)
                 }
             }
             .padding(19)
@@ -319,7 +380,9 @@ struct NewTask: View {
 
             HStack(spacing: 6) {
                 Image(systemName: "hand.raised").font(.system(size: 12)).accessibilityHidden(true)
-                Text((isolated ? "独立会话，不共享浏览器登录状态。" : isWeb ? "可能沿用浏览器登录状态。" : "执行期间不逐步询问。") + "任务和目标窗口内容可能发送到 " + app.model.destination + "。")
+                Text((isolated ? "独立会话，不共享浏览器登录状态。" : isWeb ? "可能沿用浏览器登录状态。" : "执行期间不逐步询问。") +
+                     (isWeb && !usesTabs && app.draft.address == nil ? "可能用 Bing 搜索公开关键词。" : "") +
+                     "任务和目标窗口内容可能发送到 " + app.model.destination + "。")
                     .lineLimit(2).truncationMode(.middle)
             }.font(.system(size: 12)).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 13)
 
@@ -339,6 +402,7 @@ struct NewTask: View {
                     var sample = Draft.apple
                     sample.browser = app.draft.browser
                     app.prepare(sample)
+                    addingAddress = false
                     focus = .task
                 }
             }
@@ -347,6 +411,8 @@ struct NewTask: View {
         .padding(.horizontal, 44)
         .padding(.bottom, 36)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: app.draft.tabs) { _, _ in addingAddress = false; focus = .task }
+        .onChange(of: app.draft.address?.scheme) { _, _ in app.browser = .resolve(app.draft.address) }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             app.browser = .resolve(app.draft.address)
         }

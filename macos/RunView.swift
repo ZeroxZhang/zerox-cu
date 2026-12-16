@@ -68,7 +68,7 @@ struct RunView: View {
                 }.buttonStyle(CallToAction(destructive: true)).disabled(run.state == .stopping)
                     .help("停止任务  ⌘.").accessibilityLabel("停止任务")
             } else {
-                Button { app.prepare(run.draft) } label: {
+                Button { app.prepare(run.editableDraft) } label: {
                     Label("编辑任务", systemImage: "square.and.pencil").padding(.horizontal, 9).frame(height: 29)
                 }.buttonStyle(SoftButton(fill: Color.tintBase)).help("编辑后作为新任务开始")
             }

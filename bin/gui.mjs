@@ -7,6 +7,8 @@ import { Recipes } from '../src/recipes.mjs';
 import { eventStream, readThread } from '../src/ag-ui.mjs';
 import { clean } from '../src/model.mjs';
 import { installDriver } from '../src/installation.mjs';
+import { validateTabs } from '../src/web-tabs.mjs';
+import { httpUrl } from '../src/web-start.mjs';
 
 // 单次运行使用一对私有管道。不给网页、局域网或其它进程开放 HTTP/IPC 控制端口。
 export function requestOptions(input) {
@@ -14,14 +16,24 @@ export function requestOptions(input) {
     ...(input.requestPermissions === true ? ['--request-permissions'] : [])]);
   if (!['desktop', 'web'].includes(input?.mode) || typeof input.task !== 'string') throw new Error('任务类型或内容无效。');
   if (input.task.length > 32000) throw new Error('任务超过 32000 个字符，请拆分后执行。');
-  if (input.mode === 'web' && typeof input.url !== 'string') throw new Error('请填写网址。');
-  return parse(['--thinking', String(input.thinking ?? 'off'), '--timeout', String(input.timeout ?? 1800),
+  if (input.mode === 'web' && input.url != null && typeof input.url !== 'string') throw new Error('起始网址格式无效。');
+  const opts = parse(['--thinking', String(input.thinking ?? 'off'), '--timeout', String(input.timeout ?? 1800),
     '--max-turns', String(input.maxTurns ?? 100),
-    ...(input.mode === 'web' ? ['--browser', String(input.browser ?? 'system')] : []), '--', input.mode,
-    ...(input.mode === 'web' ? [input.url] : []), input.task]);
+    ...(input.mode === 'web' ? ['--browser', String(input.browser ?? 'system')] : []), '--', input.mode, input.task]);
+  if (opts.mode === 'web' && input.url?.trim()) opts.url = httpUrl(input.url);
+  if (input.tabs != null) {
+    if (opts.mode !== 'web' || opts.browser !== 'system' || opts.url) throw new Error('请只选择已打开的标签页或起始网址。');
+    opts.tabs = validateTabs(input.tabs);
+  }
+  return opts;
 }
 
 export async function dispatch(input, signal, emit, execute = withDriver) {
+  if (input?.mode === 'tabs' && !input.run) {
+    const tabs = await execute({ mode: 'tabs', timeout: 30 }, { signal });
+    emit({ type: 'tabs', tabs });
+    return;
+  }
   if (input?.mode === 'setup' && !input.run) {
     await installDriver({ signal, progress: message => emit({ type: 'phase', message }) });
     input = { ...input, mode: 'doctor', live: false, requestPermissions: false };
@@ -70,6 +82,7 @@ async function bridge() {
       if (event.type === 'result') final = event;
       else emit(event);
     });
+    if (input?.mode === 'tabs') return;
     // 模板浏览和模型请求相互独立。模板目录不可用不能把已完成的任务改成失败。
     const recipes = await new Recipes().load().catch(() => null);
     if (recipes) emit({ type: 'recipes', items: recipes.list() });

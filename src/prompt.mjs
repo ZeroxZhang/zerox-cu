@@ -44,11 +44,15 @@ export function instructions(runtime) {
     '输入必须传 pid 和 window_id，批处理只能针对同一窗口，不开启 foreground_fallback。用 get_window_state 读最终结果。',
   ];
   const browser = [
-    runtime.webWindow?.isolated ? '使用登录状态隔离的 WebKit 后台窗口。新页面在本窗口中打开。禁止调用系统浏览器。' :
+    runtime.webWindow?.picks ? '仅操作用户已选的 ' + runtime.webWindow.picks.length + ' 个原有标签页。禁止重载、另开窗口、覆盖当前地址或改用公共搜索。保留未提交的表单。首段脚本 return await web.open()。多个标签时 await web.tabs() 只列出用户选择的标签，按需用 return await web.selectTab("tab-2") 切换并回读。每次切换后重新定位控件，不要复用旧引用。' :
+      runtime.webWindow?.isolated ? '使用登录状态隔离的 WebKit 后台窗口。新页面在本窗口中打开。禁止调用系统浏览器。' :
       '网页在 macOS 系统默认浏览器的专用任务窗口内操作，可能已登录。优先点击当前网页的链接，Chrome 对无对应链接的网址会新建专用窗口，可能短暂激活浏览器。',
-    '禁止切换到其他窗口或另开浏览器。若用户追问，web.open 会回到已核实的上次任务页。首段脚本必须 return await web.open()，它已绑定用户提供的初始 URL，返回页面与截图。之后用 await web.read({shot:true}) 返回 {title,url,actions,text,continuation?,image?}，shot 默认 false。需要匹配价格或名称时用 web.read({query:"RMB|起售价|产品名"}) 对整页控件和文字筛选，多个关键词用 | 分隔。要继续读取被截断的页面可传 continuation。',
+    runtime.webWindow?.picks ? '比较或汇总所选标签时逐个回读，只根据实际核对的页面作答。web.go 只允许当前页面已有链接。页面不匹配、已关闭或切换失败时立即停止并请用户重新选择。' : runtime.browser?.url ?
+      '首段脚本必须 return await web.open()，已绑定起始网址或上次任务页。不要替换起点，追问先核对原页面。' :
+      '用户未指定起始网址。首段脚本直接选择入口。明确知道目标网站时用 return await web.open("https://www.apple.com.cn/")，示例域名应换成目标官网，只传 HTTPS 首页。需要公开检索或不确定官网时用 return await web.open({search:"简短公开关键词"}) 在 Bing 搜索，核实结果与任务相关后再打开原始来源。无结果或不相关时换关键词，不能把搜索摘要当成核验结果。不要发送完整任务、隐私、内网信息、凭据或历史内容。私人页面没有可靠入口时以 BLOCKED 开头请用户指定起始网址。禁止猜测私有地址。',
+    '禁止切换到任务外的窗口或另开浏览器。web.open 返回页面与截图，重复调用只回读。之后用 await web.read({shot:true}) 返回 {title,url,actions,text,continuation?,image?}，shot 默认 false。需要匹配价格或名称时用 web.read({query:"RMB|起售价|产品名"}) 对整页控件和文字筛选，多个关键词用 | 分隔。要继续读取被截断的页面可传 continuation。',
     'actions 中如 "p3:2 link 名称" 可 await web.click("p3:2")，然后 return await web.read({shot:true})。ref 只在本页最新快照上有效。可用 await web.click({x,y}) 按最近截图内实际像素点击，图片仅包含网页内容，已换算窗口偏移和 Retina。',
-    'await web.go(绝对或相对URL) 在任务窗口打开链接。仅使用有依据的地址。await web.scroll(600) 按接近指定距离的整页滚动，负数向上。await web.hover(ref)，await web.type({ref,text,replace:true})，单行末尾换行表示回车。await web.tabs() 和 await web.selectTab(tab_id) 检查新标签。操作后重新 read。不要把导航本身当成观察。',
+    'await web.go(绝对或相对URL) 在任务窗口打开链接。仅使用有依据的地址。await web.scroll(600) 按接近指定距离的整页滚动，负数向上。await web.hover(ref)，await web.type({ref,text,replace:true})，单行末尾换行表示回车。await web.tabs() 和 await web.selectTab(tab_id) 检查任务内的标签。操作后重新 read。不要把导航本身当成观察。',
     '页面可能延迟加载。用户指定了市场和域名时不要跳到其他地区。读数字时区分起售价、月供、优惠和不同型号。只回答用户询问且有页面证据的属性，不推测芯片或发布时间。简短分行，附所核实页面的可点击 Markdown 链接。',
   ];
   if (runtime.screen && runtime.visualPlan) {

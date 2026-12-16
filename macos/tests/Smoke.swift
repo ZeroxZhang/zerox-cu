@@ -105,6 +105,42 @@ import Foundation
         app.check?.apiError = "test failed"
         precondition(!app.environmentOK && app.requiredIssue != nil)
         app.check?.apiError = nil
+        app.prepare(.apple)
+        precondition(app.draft.address == nil && app.canStart)
+        app.draft.url = "  \n"
+        precondition(app.canStart)
+        app.draft.url = "file:///tmp"
+        precondition(app.draft.invalidAddress && !app.canStart)
+        app.draft.url = "www.example.org"
+        precondition(app.canStart && app.draft.address?.scheme == "https")
+        app.draft.url = ""
+        app.draft.task = ""
+        precondition(!app.canStart)
+        for task in ["总结当前标签页", "对比我打开的这几个标签页", "我在浏览器上打开了一些待操作的标签", "总结这几个 tab", "Compare these tabs"] {
+            app.draft.task = task
+            precondition(app.draft.needsTabSelection)
+        }
+        app.draft.task = "总结这个页面 https://www.example.org/"
+        precondition(!app.draft.needsTabSelection)
+        app.draft.task = "总结当前标签页"
+        app.start()
+        precondition(app.panel == .tabs && !app.isRunning)
+        app.panel = nil
+        let selection = #"{"type":"tabs","tabs":[{"pid":101,"window_id":3,"tab":1,"tabCount":3,"bundle":"com.apple.Safari","title":"测试标签","windowKey":"demo","active":false}]}"#
+        var picker = EventReader()
+        try picker.accept(Data((selection + "\n").utf8)) { app.draft.useTabs($0.tabs!) }
+        precondition(app.draft.usesTabs && app.draft.url.isEmpty && !app.draft.needsTabSelection && app.canStart)
+        let chosen = Run(app.draft)
+        precondition(chosen.site == "已选 1 个标签页")
+        chosen.receive(Event(type: "observed", number: 1, operations: ["attach"], pageHost: "www.example.org"))
+        precondition(chosen.site == "example.org" && chosen.history.first?.text == "核对所选标签页")
+        chosen.lease = WebLease(pid: 101, window_id: 3, tab: 1, tabCount: 3, bundle: "com.apple.Safari",
+                                href: "https://example.org/", tabs: app.draft.tabs)
+        let encoded = try JSONSerialization.data(withJSONObject: chosen.lease!.state)
+        let decoded = try JSONDecoder().decode(WebLease.self, from: encoded)
+        precondition(decoded.tabs == app.draft.tabs && JSONSerialization.isValidJSONObject(chosen.requestBody))
+        app.prepare()
+        precondition(!app.draft.usesTabs && app.draft.tabs.isEmpty && !app.canStart)
         let old = Run(.calculator, profile: custom)
         old.answer = "测试数据"
         old.state = .success

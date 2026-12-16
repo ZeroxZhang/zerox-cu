@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">zerox-cu</h1>
 <p align="center">
-  <a href="#zh">中文</a> · <a href="#en">English</a> · <a href="https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.4.0/zerox-cu-1.4.0-macos-universal.zip">下载 Mac 版 / Download</a> · <a href="docs/AGENT_INSTALL.md">Agent 安装指南 / Agent install</a> · <a href="#demo">演示 / Demo</a>
+  <a href="#zh">中文</a> · <a href="#en">English</a> · <a href="https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.4.1/zerox-cu-1.4.1-macos-universal.zip">下载 Mac 版 / Download</a> · <a href="docs/AGENT_INSTALL.md">Agent 安装指南 / Agent install</a> · <a href="#demo">演示 / Demo</a>
 </p>
 <p align="center">
   说出任务，让 Mac 操作桌面应用、网页和 iPhone 镜像。<br>
@@ -11,16 +11,16 @@
 </p>
 
 <p align="center">
-  <a href="package.json"><img alt="Version 1.4.0" src="https://img.shields.io/badge/version-1.4.0-25272A?style=flat-square"></a>
+  <a href="package.json"><img alt="Version 1.4.1" src="https://img.shields.io/badge/version-1.4.1-25272A?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-218754?style=flat-square"></a>
   <a href="macos/resources/Info.plist"><img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-25272A?style=flat-square"></a>
-  <a href="https://github.com/ZeroxZhang/zerox-cu/releases/tag/v1.4.0"><img alt="Universal macOS" src="https://img.shields.io/badge/Mac-Apple%20silicon%20%2B%20Intel-43474C?style=flat-square"></a>
+  <a href="https://github.com/ZeroxZhang/zerox-cu/releases/tag/v1.4.1"><img alt="Universal macOS" src="https://img.shields.io/badge/Mac-Apple%20silicon%20%2B%20Intel-43474C?style=flat-square"></a>
   <a href="https://github.com/ZeroxZhang/zerox-cu/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/ZeroxZhang/zerox-cu?style=flat-square&amp;color=25272A"></a>
   <a href="https://github.com/ZeroxZhang/zerox-cu/forks"><img alt="GitHub forks" src="https://img.shields.io/github/forks/ZeroxZhang/zerox-cu?style=flat-square&amp;color=43474C"></a>
 </p>
 
 <p align="center">
-  <a href="#install-zh">安装和打开</a> · <a href="#install-en">Install and open</a> · <a href="https://github.com/ZeroxZhang/zerox-cu/releases/tag/v1.4.0">v1.4.0 发布说明 / Release notes</a><br>
+  <a href="#install-zh">安装和打开</a> · <a href="#install-en">Install and open</a> · <a href="https://github.com/ZeroxZhang/zerox-cu/releases/tag/v1.4.1">v1.4.1 发布说明 / Release notes</a><br>
   <sub>内置 Node.js，可在应用内安装驱动、检查权限，接入 DeepSeek、OpenAI、OpenRouter 或自定义服务。<br>Bundled Node.js, in-app driver installation, permission checks and support for DeepSeek, OpenAI, OpenRouter and custom endpoints.</sub>
 </p>
 
@@ -53,7 +53,9 @@ zerox-cu 是一个原生 macOS 应用。用中文描述目标，所选多模态�
 
 ### 安装和打开
 
-**直接下载** [zerox-cu 1.4.0 通用版 ZIP](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.4.0/zerox-cu-1.4.0-macos-universal.zip) · [SHA-256 校验文件](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.4.0/SHA256SUMS) · [给 Agent 的完整安装指南和命令](docs/AGENT_INSTALL.md#zh)
+**1.4.1 新增**　网页任务可以直接选择已打开的标签页，也可以省略起始网址。打开「设置」即可在顶部查看版本号。
+
+**直接下载** [zerox-cu 1.4.1 通用版 ZIP](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.4.1/zerox-cu-1.4.1-macos-universal.zip) · [SHA-256 校验文件](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.4.1/SHA256SUMS) · [给 Agent 的完整安装指南和命令](docs/AGENT_INSTALL.md#zh)
 
 1. 使用 macOS 14 或更高版本。解压后把 `zerox-cu.app` 拖到「应用程序」，双击打开。Apple 芯片和 Intel Mac 共用一个安装包，已内置 Node.js 和 npm 依赖。以后也可用 Spotlight 搜索 `zerox-cu`，或运行 `open /Applications/zerox-cu.app`。
 2. **首次打开**时，此版本使用本地签名，未经过 Apple 公证。如果系统提示无法验证开发者，请先确认下载来源并核对 SHA-256，再按 [Apple 指南](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)在「系统设置 → 隐私与安全性」中选择「仍要打开」。如果校验不符或系统提示恶意软件，请停止安装。
@@ -63,7 +65,7 @@ zerox-cu 是一个原生 macOS 应用。用中文描述目标，所选多模态�
 
 **让 Agent 代装**时，可以直接把这句话发给它。
 
-> 请按 [zerox-cu 的 Agent 安装指南](https://github.com/ZeroxZhang/zerox-cu/blob/v1.4.0/docs/AGENT_INSTALL.md) 安装并打开应用，核对版本、驱动和权限，保留已有安装。遇到系统授权和输入密钥时让我亲自处理。
+> 请按 [zerox-cu 的 Agent 安装指南](https://github.com/ZeroxZhang/zerox-cu/blob/v1.4.1/docs/AGENT_INSTALL.md) 安装并打开应用，核对版本、驱动和权限，保留已有安装。遇到系统授权和输入密钥时让我亲自处理。
 
 ### 选择模型
 
@@ -86,9 +88,11 @@ OpenRouter 会把请求路由到上游服务商。更换 OpenRouter 模型可以
 
 ### 开始任务与后台操作
 
-- 选择「桌面应用」，试试「打开计算器，计算 1234 × 5678」。选择「网页」时，填入 `https://www.apple.com.cn`，输入「找到最新的 MacBook Pro，查看起售价」。点「开始执行」才会实际操作。使用 iPhone 镜像前，先确认在本机能手动打开并操作镜像。
+- **操作已打开的网页**。选「网页 → 已打开的标签页」，在系统默认浏览器的标签列表中搜索并勾选一个或多个页面。点「使用所选标签页」，输入「对比这几个页面的价格和主要差异」，再点「开始执行」。列表只在本机显示。应用会按需切换到所选页面，接手时不重新加载。遇到重名或无法确认的标签，先切到目标页再刷新列表。
+- **从新网页开始**。直接输入「在 Apple 中国官网查找最新的 MacBook Pro，查看起售价」，也可以把链接粘进任务。起始网址选填，填写后优先使用。没有链接时，模型可打开已知官网或用 Bing 检索公开关键词。处理内部或私人页面时，请先选择已打开的标签页或指定起始网址。
+- **操作桌面应用**。选择「桌面应用」，试试「打开计算器，计算 1234 × 5678」。使用 iPhone 镜像前，先确认在本机能手动打开并操作镜像。
 - 右侧显示计划、执行记录和最近 6 张预览。可点「停止任务」中断。成功后可以追问。追问会核对原窗口、标签和地址。发送给模型的网页截图会裁剪到任务页面，无法核实边界时只提供文字和控件。
-- **网页默认使用系统浏览器**，可以沿用已有登录状态。浏览器新建窗口时可能短暂切到前台。Chrome 会优先使用已有链接，目标地址没有对应链接时可能再开一个专用窗口。
+- **网页默认使用系统浏览器**，可以沿用已有登录状态。没有选择现有标签时，浏览器会新建任务窗口，可能短暂切到前台。此时 Chrome 会优先使用已有链接，目标地址没有对应链接时可能再开一个专用窗口。
 - **需要保持当前焦点时**，在网页任务右上角的浏览器菜单中选「独立后台窗口」。它使用 macOS WebKit，不共享系统浏览器的登录状态。新窗口链接留在同一个任务窗口，文件选择、下载和外部应用跳转受限。任务完成后可点「查看网页」。关闭独立窗口会结束临时会话，也不能再追问操作这个页面。
 - 输入限定在目标窗口。操作时可能短暂显示一个独立的虚拟指针。应用拒绝全局键鼠、窗口置顶和前台重试。你可以继续使用其他应用。目标窗口可以被其他窗口遮住，最小化或隐藏时驱动可能拒绝输入。写入前检测到你刚在目标应用操作时，任务会停止。第三方应用自行激活、网页需要前台交互或驱动拒绝后台输入时，先核对界面，再由你接手。已经发出的操作不会自动撤销。不要同时操作同一目标窗口。
 
@@ -136,12 +140,12 @@ OpenRouter 会把请求路由到上游服务商。更换 OpenRouter 模型可以
 已有 Git 和 Xcode Command Line Tools 时，可以在终端执行下方命令。完整流程和无工具链时的处理见 [Agent 安装指南](docs/AGENT_INSTALL.md#source)。
 
 ```bash
-git clone --depth 1 --branch v1.4.0 https://github.com/ZeroxZhang/zerox-cu.git
+git clone --depth 1 --branch v1.4.1 https://github.com/ZeroxZhang/zerox-cu.git
 cd zerox-cu
 bash macos/install.sh
 ```
 
-脚本默认构建到 `~/Applications/zerox-cu.app` 并打开。缺少 Node.js 22.19+ 或 npm 时会下载、校验临时 Node.js，并在临时副本中按锁文件安装依赖。缺少 Swift 工具链时会请求系统安装，完成后重新运行脚本。用 `--check` 只检查，`--no-open` 只安装，`--skip-driver` 稍后安装驱动。已有文件不会被覆盖，可用 `--app "$HOME/Applications/zerox-cu-1.4.0.app"` 指定新路径。
+脚本默认构建到 `~/Applications/zerox-cu.app` 并打开。缺少 Node.js 22.19+ 或 npm 时会下载、校验临时 Node.js，并在临时副本中按锁文件安装依赖。缺少 Swift 工具链时会请求系统安装，完成后重新运行脚本。用 `--check` 只检查，`--no-open` 只安装，`--skip-driver` 稍后安装驱动。已有文件不会被覆盖，可用 `--app "$HOME/Applications/zerox-cu-1.4.1.app"` 指定新路径。
 
 ### 执行与复用
 
@@ -177,6 +181,7 @@ npm run test:macos
 mkdir -p "$HOME/.local/bin"
 ln -s "$PWD/bin/zerox-cu.mjs" "$HOME/.local/bin/zerox-cu"
 zerox-cu doctor
+zerox-cu web "在 Apple 中国官网查看 MacBook Pro 起售价"
 zerox-cu web https://www.apple.com.cn "找到最新的 MacBook Pro，查看起售价"
 zerox-cu desktop "打开计算器，计算 1234 × 5678"
 zerox-cu tools
@@ -219,7 +224,9 @@ zerox-cu is a native macOS app. Describe a goal and your chosen multimodal model
 
 ### Install and open
 
-**Download** [zerox-cu 1.4.0 universal ZIP](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.4.0/zerox-cu-1.4.0-macos-universal.zip) · [SHA-256 checksums](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.4.0/SHA256SUMS) · [Full Agent installation guide and commands](docs/AGENT_INSTALL.md#en)
+**New in 1.4.1**　Start a web task from open tabs or without a URL. Check the app version at the top of Settings (设置).
+
+**Download** [zerox-cu 1.4.1 universal ZIP](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.4.1/zerox-cu-1.4.1-macos-universal.zip) · [SHA-256 checksums](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.4.1/SHA256SUMS) · [Full Agent installation guide and commands](docs/AGENT_INSTALL.md#en)
 
 1. On macOS 14 or later, unzip and drag `zerox-cu.app` to Applications, then double-click it. The same download works on Apple silicon and Intel Macs and bundles Node.js and npm dependencies. Reopen with Spotlight or `open /Applications/zerox-cu.app`.
 2. **First launch** may show a warning because this build is ad hoc signed and has no Apple notarization. If macOS cannot verify the developer, check the source and SHA-256 first, then follow [Apple’s instructions](https://support.apple.com/en-us/102445) for Open Anyway in System Settings → Privacy & Security. Stop if the checksum differs or macOS reports malware.
@@ -229,7 +236,7 @@ zerox-cu is a native macOS app. Describe a goal and your chosen multimodal model
 
 **To delegate installation**, send this to your agent.
 
-> Follow [the zerox-cu Agent installation guide](https://github.com/ZeroxZhang/zerox-cu/blob/v1.4.0/docs/AGENT_INSTALL.md#en) to install and open the app. Check the version, driver and permissions. Preserve existing installations and let me handle system approvals and key entry.
+> Follow [the zerox-cu Agent installation guide](https://github.com/ZeroxZhang/zerox-cu/blob/v1.4.1/docs/AGENT_INSTALL.md#en) to install and open the app. Check the version, driver and permissions. Preserve existing installations and let me handle system approvals and key entry.
 
 ### Choose a model
 
@@ -252,9 +259,11 @@ New keys expire when the app quits unless you choose macOS Keychain storage. Wit
 
 ### Start a task and keep working
 
-- Choose Desktop (桌面应用) and try “Open Calculator and compute 1234 × 5678.” Or choose Web (网页), enter `https://www.apple.com.cn` and ask “Find the latest MacBook Pro and its starting price.” Click Start (开始执行) to run. Before using iPhone Mirroring, verify you can operate it manually on this Mac.
+- **Use open pages.** Choose Web → Open Tabs (网页 → 已打开的标签页). Search the list of tabs in your default browser and select one or more. Click Use Selected Tabs (使用所选标签页), enter “Compare the prices and main differences on these pages,” and click Start (开始执行). The list stays on your Mac. The app switches between selected tabs as needed without reloading them when it connects. If a title is duplicated or a tab is missing, switch to it in the browser and refresh the list.
+- **Start on a new page.** Ask “Find the latest MacBook Pro and its starting price on Apple's China website” or paste a link into the task. An optional starting URL takes priority. Without a link, the model can open a known official site or search Bing using public keywords. For private or internal pages, select a tab or supply a starting URL.
+- **Use a desktop app.** Choose Desktop (桌面应用) and try “Open Calculator and compute 1234 × 5678.” Before using iPhone Mirroring, verify you can operate it manually on this Mac.
 - The right pane shows the plan, activity log and six latest previews. Use Stop (停止任务) to interrupt a task. Ask a follow-up after success. Follow-ups verify the original window, tab and URL. Screenshots sent to the model are cropped to the task page. If the crop cannot be verified, the model receives only text and controls.
-- **Web tasks use the system browser by default** and can use existing logins. Opening a window may briefly activate the browser. Chrome uses existing links where possible and may open another task window if the page has no matching link.
+- **Web tasks use the system browser by default** and can use existing logins. If you haven't selected open tabs, the browser opens a task window and may briefly come to the foreground. In this mode Chrome uses existing links where possible and may open another task window if the page has no matching link.
 - **To keep focus on your work**, choose Independent Background Window (独立后台窗口) from the browser menu at the top right of the web task. It uses a separate macOS WebKit session without system browser logins. New-window links stay in this window. File pickers, downloads and external app launches are restricted. Click View Page (查看网页) after the task. Closing the independent window ends the temporary session and prevents further operations on that page.
 - Input stays scoped to the target window. A separate virtual pointer may appear briefly. Global input, raising windows and foreground retries are blocked. You can keep working in another app. Other windows may cover the target, but hiding or minimizing it can cause the driver to refuse input. A check before writing stops the task if you recently interacted with the target app. If a third-party app activates itself, a site needs foreground input or the driver refuses background input, inspect the result and take over. Completed actions remain in effect. Avoid interacting with the same target window during a task.
 
@@ -302,12 +311,12 @@ The first comparison changes both the software version and reasoning setting, so
 With Git and Xcode Command Line Tools installed, run the commands below. See the [Agent guide](docs/AGENT_INSTALL.md#source) for toolchain setup and the full procedure.
 
 ```bash
-git clone --depth 1 --branch v1.4.0 https://github.com/ZeroxZhang/zerox-cu.git
+git clone --depth 1 --branch v1.4.1 https://github.com/ZeroxZhang/zerox-cu.git
 cd zerox-cu
 bash macos/install.sh
 ```
 
-The script builds and opens `~/Applications/zerox-cu.app`. If Node.js 22.19+ or npm is missing it downloads and verifies a temporary runtime. It installs locked dependencies in a temporary copy. If Swift tools are missing, it requests their installation. Rerun the script after the system installer finishes. Use `--check` for preflight, `--no-open` to skip launch or `--skip-driver` to install the driver later. Existing apps are preserved. Choose another path with `--app "$HOME/Applications/zerox-cu-1.4.0.app"`.
+The script builds and opens `~/Applications/zerox-cu.app`. If Node.js 22.19+ or npm is missing it downloads and verifies a temporary runtime. It installs locked dependencies in a temporary copy. If Swift tools are missing, it requests their installation. Rerun the script after the system installer finishes. Use `--check` for preflight, `--no-open` to skip launch or `--skip-driver` to install the driver later. Existing apps are preserved. Choose another path with `--app "$HOME/Applications/zerox-cu-1.4.1.app"`.
 
 ### Execution and reuse
 
@@ -343,6 +352,7 @@ npm run test:macos
 mkdir -p "$HOME/.local/bin"
 ln -s "$PWD/bin/zerox-cu.mjs" "$HOME/.local/bin/zerox-cu"
 zerox-cu doctor
+zerox-cu web "Find the MacBook Pro starting price on Apple's China website"
 zerox-cu web https://www.apple.com.cn "Find the latest MacBook Pro and its starting price"
 zerox-cu desktop "Open Calculator and compute 1234 × 5678"
 zerox-cu tools

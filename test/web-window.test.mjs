@@ -4,6 +4,10 @@ import { CodeMode } from '../src/codemode.mjs';
 import { WebWindow, describePage } from '../src/window-web.mjs';
 import { browserLaunch, pageRect } from '../src/system.mjs';
 import { backgroundBundle, backgroundTitle } from '../src/background-web.mjs';
+import { instructions } from '../src/prompt.mjs';
+import { taskAddress } from '../src/web-start.mjs';
+import { parse } from '../bin/zerox-cu.mjs';
+import { requestOptions } from '../bin/gui.mjs';
 
 const url = 'https://www.example.org/';
 const pid = 100;
@@ -37,7 +41,8 @@ function scene(href = url, address = href, id = 's00000001') {
   };
 }
 
-function fixture({ running = true, prior, resolve, crop, edit, extra = [], fast = false, isolated = false, launch } = {}) {
+function fixture({ running = true, prior, resolve, crop, edit, extra = [], fast = false, isolated = false, launch,
+  start = { mode: 'web', url } } = {}) {
   const calls = [], events = [];
   let created = !!prior, address = created ? url : '', href = created ? url : 'about:blank', serial = 0;
   const driver = {
@@ -73,9 +78,94 @@ function fixture({ running = true, prior, resolve, crop, edit, extra = [], fast 
       assert.deepEqual([rect.left, rect.top, rect.width, rect.height], [200, 70, 1400, 805]);
       return { type: 'image', mimeType: 'image/jpeg', data: 'PAGE' };
     }) };
-  const rt = new CodeMode({ driver, url, fast, webOptions: options, resume: prior, emit: e => events.push(e) });
+  const rt = new CodeMode({ driver, ...start, fast, webOptions: options, resume: prior, emit: e => events.push(e) });
   return { rt, driver, options, calls, events };
 }
+
+test('网页模式无网址也只提供网页工具，GUI 和 CLI 都能使用，官网选择只启动一次', async () => {
+  for (const address of [undefined, null, '  ']) {
+    const opts = requestOptions({ mode: 'web', task: '查找官网的产品', url: address, browser: 'isolated' });
+    assert.equal(opts.mode, 'web');
+    assert.equal(opts.browser, 'isolated');
+    assert.equal(opts.url, undefined);
+  }
+  for (const address of [3, {}, '不合法', 'file:///tmp', 'https://u:p@example.org']) {
+    assert.throws(() => requestOptions({ mode: 'web', task: '读页面', url: address }));
+  }
+  assert.throws(() => parse(['web', '  ']), /请输入任务/);
+  const words = parse(['web', 'Find', 'Apple', 'products']);
+  assert.equal(words.task, 'Find Apple products');
+  assert.equal(words.url, undefined);
+  assert.equal(parse(['web', url, 'Find', 'products']).url, url);
+  const start = parse(['web', '在官网查看产品信息']);
+  const { rt, calls, events } = fixture({ running: false, fast: true, start });
+  assert.equal(rt.mode, 'web');
+  assert.match(instructions(rt), /web.open\(\{search/);
+  assert.doesNotMatch(instructions(rt), /cua\("launch_app"/);
+  const opened = await rt.execute('const s = await web.open("https://www.example.org"); return [s.url,typeof screen,typeof cua]');
+  assert.equal(opened.isError, false, opened.content[0].text);
+  assert.deepEqual(JSON.parse(opened.content[0].text), [url, 'undefined', 'undefined']);
+  assert.equal(events.at(-1).pageHost, 'www.example.org');
+  assert.equal((await rt.execute('return web.open("https://elsewhere.org")')).isError, false);
+  assert.deepEqual(calls.filter(c => c.name === 'launch_app').map(c => c.urls), [[url]]);
+});
+
+test('自动搜索只提交公开关键词，地址编码不能注入参数，异常输入不能启动浏览器', async () => {
+  const task = '帮我对比几款产品的价格，再整理成表格';
+  const { rt, calls, events } = fixture({ running: false, fast: true, start: { mode: 'web', task } });
+  for (const arg of ['file:///tmp', 'https://u:p@example.com/', 'javascript:alert(1)', 'https://127.0.0.1/',
+    'https://[::1]/', 'http://public.example', 'https://foo.local', 'https://example.org/?q=abc',
+    { search: task }, { search: 'a@example.com' }, { search: '内网项目' }, { search: ' ' }, { search: 'a'.repeat(101) }]) {
+    assert.equal((await rt.execute('return web.open(' + JSON.stringify(arg) + ')')).isError, true);
+  }
+  assert.deepEqual(calls, []);
+  const query = 'A&B + 价格#2';
+  const result = await rt.execute('return web.open({search:' + JSON.stringify(query) + '})');
+  assert.equal(result.isError, false, result.content[0].text);
+  const page = new URL(calls[0].urls[0]);
+  assert.equal(page.origin + page.pathname, 'https://www.bing.com/search');
+  assert.deepEqual([...page.searchParams], [['q', query]]);
+  assert.equal(page.hash, '');
+  assert.deepEqual(events.at(-1).operations, ['search']);
+  assert.ok(!JSON.stringify(calls).includes(task));
+});
+
+test('识别任务内链接、中文标点和 Markdown，私有任务或已开标签请求不会默认公开搜索', () => {
+  assert.equal(taskAddress('看 https://example.org这篇文章'), 'https://example.org/');
+  assert.equal(taskAddress('阅读 [文档](https://example.org/guide_(v2))，再总结。'), 'https://example.org/guide_(v2)');
+  assert.equal(taskAddress('请总结 www.example.org/article?x=2&z=3#intro。'), url + 'article?x=2&z=3#intro');
+  assert.equal(taskAddress('进入 http://[::1]:8765/first'), 'http://[::1]:8765/first');
+  assert.equal(taskAddress('查看 https://example.org/中文路径。'), 'https://example.org/' + encodeURIComponent('中文路径'));
+  assert.equal(taskAddress('打开内网 http://localhost:8090/app'), 'http://localhost:8090/app');
+  for (const text of ['请看 javascript:alert(1)', 'file:///tmp/test', '请看 https://x:p@a.example/',
+    '阅读 http://', '查询内网审批', '对比已打开的标签页', 'Summarize the current tab', '给 user@example.com 查订单',
+    '对比我打开的这几个标签页', '我在浏览器上打开了一些待操作的标签', '总结这几个 tab', 'Compare these tabs']) {
+    assert.throws(() => taskAddress(text));
+  }
+});
+
+test('起始页优先级为原会话、指定网址、正文链接、自动选择，独立窗口可直接使用正文链接', async () => {
+  const task = '总结 ' + url + ' 的内容';
+  let launched;
+  const { rt } = fixture({ start: { mode: 'web', task }, fast: true, isolated: true,
+    resolve: () => assert.fail('不能启动系统浏览器'),
+    launch: async href => { launched = href; return { pid, window_id: 22 }; },
+    edit: state => {
+      state.window_title = backgroundTitle;
+      state.elements[0].automation_id = 'zerox-cu.address';
+      state.elements[3].url = url;
+    } });
+  assert.doesNotMatch(instructions(rt), /web.open\(\{search/);
+  assert.equal((await rt.execute('return web.open({search:"不应发送"})')).isError, false);
+  assert.equal(launched, url);
+  const manual = fixture({ running: false, fast: true, start: { mode: 'web', url, task: '查看 https://different.org' } });
+  await manual.rt.execute('return await web.open("https://other.org")');
+  assert.deepEqual(manual.calls[0].urls, [url]);
+  const next = fixture({ prior: resume, fast: true, start: { mode: 'web', task: '比较 https://different.org' } });
+  assert.equal((await next.rt.execute('return await web.open()')).isError, false);
+  assert.equal(next.rt.webWindow.lease.href, resume.href);
+  assert.ok(next.calls.every(c => ['list_windows', 'get_window_state'].includes(c.name)));
+});
 
 test('网页任务只在已运行的默认浏览器内新建一个任务窗口，不读取原窗口或发送整窗截图', async () => {
   const { rt, calls, events } = fixture();

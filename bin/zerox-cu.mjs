@@ -10,7 +10,8 @@ import pkg from '../package.json' with { type: 'json' };
 const help = [
   'zerox-cu ' + pkg.version + '  ·  Pi Agent + Cua Driver',
   '',
-  '  zerox-cu web https://www.apple.com.cn "找到最新的 MacBook Pro，查看起售价"',
+  '  zerox-cu web "在 Apple 中国官网查找最新的 MacBook Pro，查看起售价"',
+  '  zerox-cu web https://www.apple.com.cn "查看 MacBook Pro 起售价"',
   '  zerox-cu desktop "打开计算器，计算 1234 × 5678"',
   '  zerox-cu setup               安装并验证缺失的 Cua Driver，不覆盖已有应用',
   '  zerox-cu doctor [--json]     分别检查系统、引擎、驱动、权限和模型配置',
@@ -29,6 +30,7 @@ const help = [
   '  -q, --quiet                  只输出最终结果',
   '',
   '只使用后台窗口输入。任务内不逐步询问，任务和目标窗口内容可能发送至所选模型服务。',
+  '起始网址选填。未指定时优先使用任务中的链接，也可能用 Bing 搜索公开关键词。',
   '默认浏览器可能沿用登录状态或自行到前台。独立窗口不共享登录状态。按 Ctrl+C 停止。',
 ].join('\n');
 
@@ -60,7 +62,9 @@ export function parse(argv) {
     throw new Error('--live、--json 和 --request-permissions 仅用于 doctor。');
   }
   if (['doctor', 'tools', 'setup'].includes(mode) && rest.length) throw new Error('多余的参数，请查看 zerox-cu --help。');
-  const url = mode === 'web' ? httpUrl(rest.shift()) : undefined;
+  // 显式协议或 Markdown 链接仍按旧格式校验，普通的多词任务无需用引号包住。
+  const hasAddress = mode === 'web' && rest.length > 1 && /^(?:[a-z][a-z0-9+.-]*:|\[[^\]]+\]\()/i.test(rest[0].trim());
+  const url = hasAddress ? httpUrl(rest.shift()) : undefined;
   const task = rest.join(' ').trim();
   if (['web', 'desktop'].includes(mode) && !task) throw new Error('请输入任务。示例见 zerox-cu --help。');
   return { ...values, mode, url, task, timeout: positive(values.timeout, '--timeout', 86400),

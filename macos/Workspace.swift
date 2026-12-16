@@ -17,9 +17,25 @@ struct Draft {
     var url = ""
     var task = ""
     var browser = WebMode.system
+    var tabs = [WebTab]()
+    var usesTabs: Bool { mode == .web && !tabs.isEmpty }
+    mutating func useTabs(_ selection: [WebTab]) {
+        browser = .system
+        url = ""
+        tabs = selection
+    }
     static let calculator = Draft(task: "打开计算器，计算 1234 × 5678")
-    static let apple = Draft(mode: .web, url: "https://www.apple.com.cn", task: "找到最新的 MacBook Pro，查看起售价")
+    static let apple = Draft(mode: .web, task: "在 Apple 中国官网查找最新的 MacBook Pro，查看起售价")
     var trimmed: String { task.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var needsTabSelection: Bool {
+        guard mode == .web, browser == .system, tabs.isEmpty, address == nil,
+              !task.localizedCaseInsensitiveContains("://"), !task.localizedCaseInsensitiveContains("www.") else { return false }
+        let pattern = #"(?:当前|现在的|正在浏览的?|浏览器[里中上]|打开[的了]|这些|这个|这几|这[一二三四五六七八九十两\d]+个).{0,12}(?:网页|页面|标签页?|tabs?\b)|\b(?:current|active|open|opened|these|selected) (?:browser )?(?:tabs?|pages?)\b"#
+        return task.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+    var invalidAddress: Bool {
+        mode == .web && !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && address == nil
+    }
     var address: URL? {
         var raw = url.trimmingCharacters(in: .whitespacesAndNewlines)
         if raw.hasPrefix("["), raw.hasSuffix(")"), let cut = raw.range(of: "](") {
@@ -35,7 +51,7 @@ struct Draft {
 }
 
 enum Panel: String, Identifiable {
-    case environment, tools, preferences, model
+    case environment, tools, preferences, model, tabs
     var id: Self { self }
 }
 
@@ -68,7 +84,8 @@ let actions = [
     "zoom": "放大检查", "get_screen_size": "读取屏幕尺寸", "get_guide": "读取操作说明", "get_cursor_position": "定位指针",
     "browser_navigate": "打开网页", "get_browser_state": "读取网页",
     "browser_click": "点击网页", "browser_type": "填写网页", "browser_pointer": "滚动或悬停",
-    "open": "打开任务网页", "resume": "核对上次的页面", "read": "读取网页", "find": "在网页内查找",
+    "open": "打开任务网页", "search": "搜索公开网页", "attach": "核对所选标签页", "resume": "核对上次的页面",
+    "read": "读取网页", "find": "在网页内查找",
     "go": "前往网页", "hover": "悬停", "type": "填写网页", "tabs": "查看任务标签", "selectTab": "切换任务标签"
 ]
 
@@ -134,10 +151,19 @@ final class Run: ObservableObject, Identifiable {
     var past: [Exchange] = []
     var lease: WebLease?
     var title: String { past.first?.request ?? draft.trimmed }
+    var editableDraft: Draft {
+        var copy = draft
+        if let tabs = lease?.tabs { copy.tabs = tabs }
+        return copy
+    }
     var site: String {
-        let host = lease.flatMap { URL(string: $0.href)?.host } ?? draft.address?.host ?? ""
+        guard let host = pageHost ?? lease.flatMap({ URL(string: $0.href)?.host }) ?? draft.address?.host else {
+            if draft.usesTabs { return "已选 \(draft.tabs.count) 个标签页" }
+            return state.live ? "自动选择网站" : "网页"
+        }
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
+    @Published private var pageHost: String?
     @Published var browserName: String?
     @Published var browserPID: Int?
     @Published var reply = ""
@@ -195,6 +221,7 @@ final class Run: ObservableObject, Identifiable {
             totalCalls += 1
         case "observed":
             pendingActions.removeAll()
+            if let host = event.pageHost { pageHost = host }
             let count = event.images ?? 0
             totalImages += count
             if let raw = event.preview, let data = Data(base64Encoded: raw), let preview = NSImage(data: data) {
@@ -302,7 +329,7 @@ final class Workspace: ObservableObject {
     var canStart: Bool {
         guard !isRunning, !testing else { return false }
         if requiredIssue != nil { return true }
-        return !draft.trimmed.isEmpty && draft.trimmed.utf16.count <= 32000 && (draft.mode == .desktop || draft.address != nil)
+        return !draft.trimmed.isEmpty && draft.trimmed.utf16.count <= 32000 && !draft.invalidAddress
     }
 
     func loadKey() {
@@ -393,6 +420,7 @@ final class Workspace: ObservableObject {
         if let prior = viewing { followUp(prior); return }
         guard canStart else { return }
         guard requiredIssue == nil else { panel = .environment; return }
+        guard !draft.needsTabSelection else { panel = .tabs; return }
         let run = Run(draft, profile: model)
         draft = Draft()
         execute(run)
@@ -404,7 +432,9 @@ final class Workspace: ObservableObject {
               !text.isEmpty, text.utf16.count <= 32000, let answer = prior.answer else { return }
         guard prior.profile.canContinue(with: model) else { panel = .model; return }
         guard requiredIssue == nil else { panel = .environment; return }
-        let run = Run(Draft(mode: prior.draft.mode, url: prior.draft.url, task: text, browser: prior.draft.browser), profile: model)
+        var next = prior.editableDraft
+        next.task = text
+        let run = Run(next, profile: model)
         run.past = prior.past + [Exchange(id: prior.id, request: prior.draft.trimmed, response: answer)]
         run.thread = prior.thread
         run.lease = prior.lease
@@ -426,6 +456,7 @@ final class Workspace: ObservableObject {
         if run.draft.mode == .web {
             request["url"] = run.draft.address?.absoluteString
             request["browser"] = run.draft.browser.rawValue
+            if run.draft.usesTabs && run.lease == nil { request["tabs"] = run.draft.tabs.map(\.state) }
         }
         let engine = EnginePipe()
         pipe = engine
