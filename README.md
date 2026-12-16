@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">zerox-cu</h1>
 <p align="center">
-  <a href="#zh">中文</a> · <a href="#en">English</a> · <a href="https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.4.1/zerox-cu-1.4.1-macos-universal.zip">下载 Mac 版 / Download</a> · <a href="docs/AGENT_INSTALL.md">Agent 安装指南 / Agent install</a> · <a href="#demo">演示 / Demo</a>
+  <a href="#zh">中文</a> · <a href="#en">English</a> · <a href="https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.4.2/zerox-cu-1.4.2-macos-universal.zip">下载 Mac 版 / Download</a> · <a href="docs/AGENT_INSTALL.md">Agent 安装指南 / Agent install</a> · <a href="#demo">演示 / Demo</a>
 </p>
 <p align="center">
   说出任务，让 Mac 操作桌面应用、网页和 iPhone 镜像。<br>
@@ -11,16 +11,16 @@
 </p>
 
 <p align="center">
-  <a href="package.json"><img alt="Version 1.4.1" src="https://img.shields.io/badge/version-1.4.1-25272A?style=flat-square"></a>
+  <a href="package.json"><img alt="Version 1.4.2" src="https://img.shields.io/badge/version-1.4.2-25272A?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-218754?style=flat-square"></a>
   <a href="macos/resources/Info.plist"><img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-25272A?style=flat-square"></a>
-  <a href="https://github.com/ZeroxZhang/zerox-cu/releases/tag/v1.4.1"><img alt="Universal macOS" src="https://img.shields.io/badge/Mac-Apple%20silicon%20%2B%20Intel-43474C?style=flat-square"></a>
+  <a href="https://github.com/ZeroxZhang/zerox-cu/releases/tag/v1.4.2"><img alt="Universal macOS" src="https://img.shields.io/badge/Mac-Apple%20silicon%20%2B%20Intel-43474C?style=flat-square"></a>
   <a href="https://github.com/ZeroxZhang/zerox-cu/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/ZeroxZhang/zerox-cu?style=flat-square&amp;color=25272A"></a>
   <a href="https://github.com/ZeroxZhang/zerox-cu/forks"><img alt="GitHub forks" src="https://img.shields.io/github/forks/ZeroxZhang/zerox-cu?style=flat-square&amp;color=43474C"></a>
 </p>
 
 <p align="center">
-  <a href="#install-zh">安装和打开</a> · <a href="#install-en">Install and open</a> · <a href="https://github.com/ZeroxZhang/zerox-cu/releases/tag/v1.4.1">v1.4.1 发布说明 / Release notes</a><br>
+  <a href="#install-zh">安装和打开</a> · <a href="#install-en">Install and open</a> · <a href="https://github.com/ZeroxZhang/zerox-cu/releases/tag/v1.4.2">v1.4.2 发布说明 / Release notes</a><br>
   <sub>内置 Node.js，可在应用内安装驱动、检查权限，接入 DeepSeek、OpenAI、OpenRouter 或自定义服务。<br>Bundled Node.js, in-app driver installation, permission checks and support for DeepSeek, OpenAI, OpenRouter and custom endpoints.</sub>
 </p>
 
@@ -53,9 +53,9 @@ zerox-cu 是一个原生 macOS 应用。用中文描述目标，所选多模态�
 
 ### 安装和打开
 
-**1.4.1 新增**　网页任务可以直接选择已打开的标签页，也可以省略起始网址。打开「设置」即可在顶部查看版本号。
+**1.4.2 新增**　网页和桌面任务都能右键点击。网页跳转后，应用会跟踪能确认来源的新页面并更新预览。任务中断后，可在原对话点「继续任务」。在「设置」顶部可以核对版本号和构建号。
 
-**直接下载** [zerox-cu 1.4.1 通用版 ZIP](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.4.1/zerox-cu-1.4.1-macos-universal.zip) · [SHA-256 校验文件](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.4.1/SHA256SUMS) · [给 Agent 的完整安装指南和命令](docs/AGENT_INSTALL.md#zh)
+**直接下载** [zerox-cu 1.4.2 通用版 ZIP](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.4.2/zerox-cu-1.4.2-macos-universal.zip) · [SHA-256 校验文件](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.4.2/SHA256SUMS) · [给 Agent 的完整安装指南和命令](docs/AGENT_INSTALL.md#zh)
 
 1. 使用 macOS 14 或更高版本。解压后把 `zerox-cu.app` 拖到「应用程序」，双击打开。Apple 芯片和 Intel Mac 共用一个安装包，已内置 Node.js 和 npm 依赖。以后也可用 Spotlight 搜索 `zerox-cu`，或运行 `open /Applications/zerox-cu.app`。
 2. **首次打开**时，此版本使用本地签名，未经过 Apple 公证。如果系统提示无法验证开发者，请先确认下载来源并核对 SHA-256，再按 [Apple 指南](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)在「系统设置 → 隐私与安全性」中选择「仍要打开」。如果校验不符或系统提示恶意软件，请停止安装。
@@ -65,7 +65,7 @@ zerox-cu 是一个原生 macOS 应用。用中文描述目标，所选多模态�
 
 **让 Agent 代装**时，可以直接把这句话发给它。
 
-> 请按 [zerox-cu 的 Agent 安装指南](https://github.com/ZeroxZhang/zerox-cu/blob/v1.4.1/docs/AGENT_INSTALL.md) 安装并打开应用，核对版本、驱动和权限，保留已有安装。遇到系统授权和输入密钥时让我亲自处理。
+> 请按 [zerox-cu 的 Agent 安装指南](https://github.com/ZeroxZhang/zerox-cu/blob/v1.4.2/docs/AGENT_INSTALL.md) 安装并打开应用，核对版本、驱动和权限，保留已有安装。遇到系统授权和输入密钥时让我亲自处理。
 
 ### 选择模型
 
@@ -91,7 +91,9 @@ OpenRouter 会把请求路由到上游服务商。更换 OpenRouter 模型可以
 - **操作已打开的网页**。选「网页 → 已打开的标签页」，在系统默认浏览器的标签列表中搜索并勾选一个或多个页面。点「使用所选标签页」，输入「对比这几个页面的价格和主要差异」，再点「开始执行」。列表只在本机显示。应用会按需切换到所选页面，接手时不重新加载。遇到重名或无法确认的标签，先切到目标页再刷新列表。
 - **从新网页开始**。直接输入「在 Apple 中国官网查找最新的 MacBook Pro，查看起售价」，也可以把链接粘进任务。起始网址选填，填写后优先使用。没有链接时，模型可打开已知官网或用 Bing 检索公开关键词。处理内部或私人页面时，请先选择已打开的标签页或指定起始网址。
 - **操作桌面应用**。选择「桌面应用」，试试「打开计算器，计算 1234 × 5678」。使用 iPhone 镜像前，先确认在本机能手动打开并操作镜像。
-- 右侧显示计划、执行记录和最近 6 张预览。可点「停止任务」中断。成功后可以追问。追问会核对原窗口、标签和地址。发送给模型的网页截图会裁剪到任务页面，无法核实边界时只提供文字和控件。
+- **使用右键**。工具库已内置网页和桌面右键。试试「右键点击这个按钮，告诉我有哪些可用选项」。浏览器原生菜单可能不会出现在截图里，可以在执行记录中查看识别到的菜单类型和可用选项数量。网页模式只支持部分原生菜单命令，在 Chrome 中选「检查」可以打开开发者工具，当前还不能直接读取面板里的源码或控制台。
+- **查看跳转后的页面**。点击链接或提交后，应用会重新读取网页，跟踪重定向和能核实来源的新标签页或窗口。右侧显示计划、执行记录和最近 6 张预览。发送给模型的截图仅包含任务页面，无法核实裁剪边界时只提供文字和控件。
+- **继续任务**。任务未完成或点过「停止任务」时，可在原对话下方补充说明或直接点「继续任务」。应用会保留计划、执行记录和预览，先核对当前界面再接着做。系统浏览器页面已关闭或切换时，点「重新选择标签页」指定目标。已完成的任务仍可追问。退出应用后，对话和进度会清除。
 - **网页默认使用系统浏览器**，可以沿用已有登录状态。没有选择现有标签时，浏览器会新建任务窗口，可能短暂切到前台。此时 Chrome 会优先使用已有链接，目标地址没有对应链接时可能再开一个专用窗口。
 - **需要保持当前焦点时**，在网页任务右上角的浏览器菜单中选「独立后台窗口」。它使用 macOS WebKit，不共享系统浏览器的登录状态。新窗口链接留在同一个任务窗口，文件选择、下载和外部应用跳转受限。任务完成后可点「查看网页」。关闭独立窗口会结束临时会话，也不能再追问操作这个页面。
 - 输入限定在目标窗口。操作时可能短暂显示一个独立的虚拟指针。应用拒绝全局键鼠、窗口置顶和前台重试。你可以继续使用其他应用。目标窗口可以被其他窗口遮住，最小化或隐藏时驱动可能拒绝输入。写入前检测到你刚在目标应用操作时，任务会停止。第三方应用自行激活、网页需要前台交互或驱动拒绝后台输入时，先核对界面，再由你接手。已经发出的操作不会自动撤销。不要同时操作同一目标窗口。
@@ -140,12 +142,12 @@ OpenRouter 会把请求路由到上游服务商。更换 OpenRouter 模型可以
 已有 Git 和 Xcode Command Line Tools 时，可以在终端执行下方命令。完整流程和无工具链时的处理见 [Agent 安装指南](docs/AGENT_INSTALL.md#source)。
 
 ```bash
-git clone --depth 1 --branch v1.4.1 https://github.com/ZeroxZhang/zerox-cu.git
+git clone --depth 1 --branch v1.4.2 https://github.com/ZeroxZhang/zerox-cu.git
 cd zerox-cu
 bash macos/install.sh
 ```
 
-脚本默认构建到 `~/Applications/zerox-cu.app` 并打开。缺少 Node.js 22.19+ 或 npm 时会下载、校验临时 Node.js，并在临时副本中按锁文件安装依赖。缺少 Swift 工具链时会请求系统安装，完成后重新运行脚本。用 `--check` 只检查，`--no-open` 只安装，`--skip-driver` 稍后安装驱动。已有文件不会被覆盖，可用 `--app "$HOME/Applications/zerox-cu-1.4.1.app"` 指定新路径。
+脚本默认构建到 `~/Applications/zerox-cu.app` 并打开。缺少 Node.js 22.19+ 或 npm 时会下载、校验临时 Node.js，并在临时副本中按锁文件安装依赖。缺少 Swift 工具链时会请求系统安装，完成后重新运行脚本。用 `--check` 只检查，`--no-open` 只安装，`--skip-driver` 稍后安装驱动。已有文件不会被覆盖，可用 `--app "$HOME/Applications/zerox-cu-1.4.2.app"` 指定新路径。
 
 ### 执行与复用
 
@@ -165,7 +167,9 @@ return await screen.scan({ pages: 6, find: "茉莉咖啡" })
 
 `screen.read({pid,window_id})` 可绑定指定窗口。`screen.tap(x,y)` 使用最新截图的窗口内像素坐标。`screen.path(["入口","栏目"])` 用于连续导航。历史截图仅在本次任务的内存中复查，`store/load` 同样限本次任务。
 
-有回读记录的操作会被封装成[可复用模板](src/recipes.mjs)。「工具库」能查看已学会的模板。为兼容旧版本，模板保存在 `~/.local/share/flash-cu/tools/`，只记录任务模式和操作类型。每次重新提供窗口、控件和输入。模板不保存截图、页面内容、用户输入或可执行脚本。
+网页脚本用 `web.rightClick(ref)` 或 `web.rightClick({x,y})` 右键点击并回读页面。用 `web.click(ref)` 选择最新 `contextMenu.items` 中的选项。用 `web.dismissMenu()` 关闭这次操作打开的浏览器原生菜单。菜单摘要从右键点击起最多有效两分钟。继续时会重新核实窗口、页面和菜单，使用本次读取的新引用。桌面脚本可用 `screen.rightClick(x,y)`，或用 `cua("right_click",{...w,element_token})` 后回读窗口。
+
+有回读记录的操作会被封装成[可复用模板](src/recipes.mjs)。「工具库」和 `zerox-cu tools` 都能查看内置操作和已学会的模板。为兼容旧版本，自动学会的模板保存在 `~/.local/share/flash-cu/tools/`，只记录任务模式和操作类型。每次重新提供窗口、控件和输入。模板不保存截图、页面内容、用户输入或可执行脚本。
 
 </details>
 
@@ -204,7 +208,7 @@ zerox-cu doctor --provider openrouter --model google/gemini-3.8-flash --json
 zerox-cu doctor --live --provider custom --base-url http://127.0.0.1:1234/v1 --model vision-model
 ```
 
-可选的真机自检命令 `npm run test:macos -- --background` 需要已授权辅助功能的 CuaDriver。测试只操作临时样例窗口，检查前台应用、指针位置和剪贴板变化次数，不调用模型。已授权录屏时还会测试虚拟指针和窗口内坐标点击。用 `npm run test:macos -- --web` 可在本机测试页验证独立窗口的输入、导航和追问。测试期间移动鼠标或切换应用会影响结果。
+可选的真机自检命令 `npm run test:macos -- --background` 需要已授权辅助功能的 CuaDriver。测试只操作临时样例窗口，检查前台应用、指针位置和剪贴板变化次数，不调用模型。已授权录屏时还会测试虚拟指针、窗口内左键和右键点击。用 `npm run test:macos -- --web` 可在本机测试页验证独立窗口的右键菜单选择、输入、导航和追问。测试期间移动鼠标或切换应用会影响结果。
 
 可选参数有 `--thinking off|low|high|max`、`--max-turns 100`、`--timeout 1800`（秒）。默认向 stderr 输出进度，向 stdout 输出答案。`--quiet` 只输出答案，`--verbose` 打印脚本，可能包含私人输入，请勿公开日志。
 
@@ -224,9 +228,9 @@ zerox-cu is a native macOS app. Describe a goal and your chosen multimodal model
 
 ### Install and open
 
-**New in 1.4.1**　Start a web task from open tabs or without a URL. Check the app version at the top of Settings (设置).
+**New in 1.4.2**　Right-click in web and desktop tasks, follow verified page changes with updated previews, and resume interrupted work in the same conversation. Check the version and build number at the top of Settings (设置).
 
-**Download** [zerox-cu 1.4.1 universal ZIP](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.4.1/zerox-cu-1.4.1-macos-universal.zip) · [SHA-256 checksums](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.4.1/SHA256SUMS) · [Full Agent installation guide and commands](docs/AGENT_INSTALL.md#en)
+**Download** [zerox-cu 1.4.2 universal ZIP](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.4.2/zerox-cu-1.4.2-macos-universal.zip) · [SHA-256 checksums](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.4.2/SHA256SUMS) · [Full Agent installation guide and commands](docs/AGENT_INSTALL.md#en)
 
 1. On macOS 14 or later, unzip and drag `zerox-cu.app` to Applications, then double-click it. The same download works on Apple silicon and Intel Macs and bundles Node.js and npm dependencies. Reopen with Spotlight or `open /Applications/zerox-cu.app`.
 2. **First launch** may show a warning because this build is ad hoc signed and has no Apple notarization. If macOS cannot verify the developer, check the source and SHA-256 first, then follow [Apple’s instructions](https://support.apple.com/en-us/102445) for Open Anyway in System Settings → Privacy & Security. Stop if the checksum differs or macOS reports malware.
@@ -236,7 +240,7 @@ zerox-cu is a native macOS app. Describe a goal and your chosen multimodal model
 
 **To delegate installation**, send this to your agent.
 
-> Follow [the zerox-cu Agent installation guide](https://github.com/ZeroxZhang/zerox-cu/blob/v1.4.1/docs/AGENT_INSTALL.md#en) to install and open the app. Check the version, driver and permissions. Preserve existing installations and let me handle system approvals and key entry.
+> Follow [the zerox-cu Agent installation guide](https://github.com/ZeroxZhang/zerox-cu/blob/v1.4.2/docs/AGENT_INSTALL.md#en) to install and open the app. Check the version, driver and permissions. Preserve existing installations and let me handle system approvals and key entry.
 
 ### Choose a model
 
@@ -262,7 +266,9 @@ New keys expire when the app quits unless you choose macOS Keychain storage. Wit
 - **Use open pages.** Choose Web → Open Tabs (网页 → 已打开的标签页). Search the list of tabs in your default browser and select one or more. Click Use Selected Tabs (使用所选标签页), enter “Compare the prices and main differences on these pages,” and click Start (开始执行). The list stays on your Mac. The app switches between selected tabs as needed without reloading them when it connects. If a title is duplicated or a tab is missing, switch to it in the browser and refresh the list.
 - **Start on a new page.** Ask “Find the latest MacBook Pro and its starting price on Apple's China website” or paste a link into the task. An optional starting URL takes priority. Without a link, the model can open a known official site or search Bing using public keywords. For private or internal pages, select a tab or supply a starting URL.
 - **Use a desktop app.** Choose Desktop (桌面应用) and try “Open Calculator and compute 1234 × 5678.” Before using iPhone Mirroring, verify you can operate it manually on this Mac.
-- The right pane shows the plan, activity log and six latest previews. Use Stop (停止任务) to interrupt a task. Ask a follow-up after success. Follow-ups verify the original window, tab and URL. Screenshots sent to the model are cropped to the task page. If the crop cannot be verified, the model receives only text and controls.
+- **Right-click a target.** The tool library includes right-click actions for both web and desktop tasks. Try “Right-click this button and tell me which options are available.” Native browser menus may be absent from screenshots. The activity log shows the detected menu type and the number of available options. Web mode supports a limited set of native commands. In Chrome, selecting Inspect can open DevTools. Web mode cannot read source code or console output directly from that panel.
+- **Follow page changes.** After clicks and submissions, the app reads the page again and follows redirects and new tabs or windows it can verify as part of the task. The right pane shows the plan, activity log and six latest previews. Screenshots sent to the model are cropped to the task page. If the crop cannot be verified, the model receives only text and controls.
+- **Resume a task.** If a task fails or you click Stop (停止任务), click Resume Task (继续任务) in the same conversation. You can add instructions first. The app keeps the plan, activity log and previews, then checks the current screen before continuing. If the browser page closed or changed, use Reselect Tabs (重新选择标签页) to identify the target. Completed tasks still support follow-up questions. Quitting the app clears conversations and progress.
 - **Web tasks use the system browser by default** and can use existing logins. If you haven't selected open tabs, the browser opens a task window and may briefly come to the foreground. In this mode Chrome uses existing links where possible and may open another task window if the page has no matching link.
 - **To keep focus on your work**, choose Independent Background Window (独立后台窗口) from the browser menu at the top right of the web task. It uses a separate macOS WebKit session without system browser logins. New-window links stay in this window. File pickers, downloads and external app launches are restricted. Click View Page (查看网页) after the task. Closing the independent window ends the temporary session and prevents further operations on that page.
 - Input stays scoped to the target window. A separate virtual pointer may appear briefly. Global input, raising windows and foreground retries are blocked. You can keep working in another app. Other windows may cover the target, but hiding or minimizing it can cause the driver to refuse input. A check before writing stops the task if you recently interacted with the target app. If a third-party app activates itself, a site needs foreground input or the driver refuses background input, inspect the result and take over. Completed actions remain in effect. Avoid interacting with the same target window during a task.
@@ -311,12 +317,12 @@ The first comparison changes both the software version and reasoning setting, so
 With Git and Xcode Command Line Tools installed, run the commands below. See the [Agent guide](docs/AGENT_INSTALL.md#source) for toolchain setup and the full procedure.
 
 ```bash
-git clone --depth 1 --branch v1.4.1 https://github.com/ZeroxZhang/zerox-cu.git
+git clone --depth 1 --branch v1.4.2 https://github.com/ZeroxZhang/zerox-cu.git
 cd zerox-cu
 bash macos/install.sh
 ```
 
-The script builds and opens `~/Applications/zerox-cu.app`. If Node.js 22.19+ or npm is missing it downloads and verifies a temporary runtime. It installs locked dependencies in a temporary copy. If Swift tools are missing, it requests their installation. Rerun the script after the system installer finishes. Use `--check` for preflight, `--no-open` to skip launch or `--skip-driver` to install the driver later. Existing apps are preserved. Choose another path with `--app "$HOME/Applications/zerox-cu-1.4.1.app"`.
+The script builds and opens `~/Applications/zerox-cu.app`. If Node.js 22.19+ or npm is missing it downloads and verifies a temporary runtime. It installs locked dependencies in a temporary copy. If Swift tools are missing, it requests their installation. Rerun the script after the system installer finishes. Use `--check` for preflight, `--no-open` to skip launch or `--skip-driver` to install the driver later. Existing apps are preserved. Choose another path with `--app "$HOME/Applications/zerox-cu-1.4.2.app"`.
 
 ### Execution and reuse
 
@@ -336,7 +342,9 @@ return await screen.scan({ pages: 6, find: "茉莉咖啡" })
 
 Bind a specific window with `screen.read({pid,window_id})`. `screen.tap(x,y)` uses window-relative pixels from the latest live screenshot. Use `screen.path(["entry","section"])` for a sequence of navigation steps. Historical screenshots for review and `store/load` values are scoped to the current task.
 
-Actions followed by observations become [reusable templates](src/recipes.mjs). The tool library (工具库) lists learned templates. For compatibility, they remain in `~/.local/share/flash-cu/tools/`. They record only the mode and action types. Each call supplies fresh windows, elements and inputs. Templates never store screenshots, page contents, user input or executable scripts.
+Web scripts use `web.rightClick(ref)` or `web.rightClick({x,y})` to right-click and read back the page. Use `web.click(ref)` with a fresh reference from `contextMenu.items`. Use `web.dismissMenu()` to close a native browser menu opened by the task. A menu fingerprint stays valid for up to two minutes. On resume, the app rechecks the window, page and menu and uses fresh references. Desktop scripts can use `screen.rightClick(x,y)` or call `cua("right_click",{...w,element_token})` and read the window again.
+
+Actions followed by observations become [reusable templates](src/recipes.mjs). The tool library (工具库) and `zerox-cu tools` list built-in actions and learned templates. For compatibility, learned templates are saved in `~/.local/share/flash-cu/tools/`. They record only the mode and action types. Each call supplies fresh windows, elements and inputs. Templates never store screenshots, page contents, user input or executable scripts.
 
 </details>
 
@@ -375,7 +383,7 @@ For a custom service use `--provider custom --base-url URL --model ID`, or set `
 zerox-cu doctor --live --provider custom --base-url http://127.0.0.1:1234/v1 --model vision-model
 ```
 
-The optional device test `npm run test:macos -- --background` requires CuaDriver with Accessibility access. It uses only a temporary fixture window, checks the frontmost app, pointer position and clipboard change count, and makes no model request. With Screen Recording enabled it also checks virtual pointer movement and window-relative pixel clicks. Run `npm run test:macos -- --web` to test isolated web input, navigation and follow-up on local pages. Switching apps or moving the pointer during these tests affects the result.
+The optional device test `npm run test:macos -- --background` requires CuaDriver with Accessibility access. It uses only a temporary fixture window, checks the frontmost app, pointer position and clipboard change count, and makes no model request. With Screen Recording enabled it also checks virtual pointer movement and window-relative left and right clicks. Run `npm run test:macos -- --web` to test right-click menu selection, input, navigation and follow-up in an isolated window using local pages. Switching apps or moving the pointer during these tests affects the result.
 
 Options include `--thinking off|low|high|max`, `--max-turns 100` and `--timeout 1800` (seconds). Progress goes to stderr and answers to stdout. `--quiet` prints the answer alone. `--verbose` prints scripts, which may include private input. Keep logs private.
 

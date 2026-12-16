@@ -3,6 +3,11 @@ import Foundation
 // 不访问桌面或外部 API，专门覆盖图形桥接和可见状态转换。
 @main struct Smoke {
     static func main() throws {
+        let tools = Data(#"[{"id":"web_rightClick_read","mode":"web","steps":["rightClick"],"builtIn":true},{"id":"desktop_click_read","mode":"desktop","steps":["click"]}]"#.utf8)
+        let recipes = try JSONDecoder().decode([Recipe].self, from: tools)
+        precondition(recipes.first?.builtIn == true && recipes.last?.builtIn == nil)
+        precondition(actionTitle(["rightClick", "read"]) == "右键点击 → 读取网页")
+        precondition(actionTitle(["right_click", "get_window_state"]) == "右键点击 → 读取窗口")
         let picture = String(repeating: "AA", count: 75000)
         let json = "{\"type\":\"phase\",\"message\":\"正在检查 📸\"}\n" +
             "{\"type\":\"observed\",\"preview\":\"\(picture)\",\"images\":1}\n" +
@@ -136,8 +141,11 @@ import Foundation
         precondition(chosen.site == "example.org" && chosen.history.first?.text == "核对所选标签页")
         chosen.lease = WebLease(pid: 101, window_id: 3, tab: 1, tabCount: 3, bundle: "com.apple.Safari",
                                 href: "https://example.org/", tabs: app.draft.tabs)
+        chosen.lease?.menu = .init(kind: "browser", key: String(repeating: "a", count: 64), expires: 1234567890)
         let encoded = try JSONSerialization.data(withJSONObject: chosen.lease!.state)
         let decoded = try JSONDecoder().decode(WebLease.self, from: encoded)
+        precondition(decoded.menu?.kind == "browser" && decoded.menu?.key == chosen.lease?.menu?.key)
+        chosen.lease?.menu = nil
         precondition(decoded.tabs == app.draft.tabs && JSONSerialization.isValidJSONObject(chosen.requestBody))
         app.prepare()
         precondition(!app.draft.usesTabs && app.draft.tabs.isEmpty && !app.canStart)
@@ -212,6 +220,44 @@ import Foundation
         try other.accept(Data((packets + #"{"type":"RUN_ERROR","message":"任务已取消"}"# + "\n").utf8)) { failure.receive($0) }
         failure.complete(1)
         precondition(failure.state == .failed && !failure.canContinue && failure.answer == nil)
+        precondition(failure.canResume && failure.canReselect && !page.canResume)
+        precondition(run.canResume && !run.canReselect)
+        let interrupted = Run(.apple)
+        let checkpoint = #"{"type":"CUSTOM","name":"zerox-cu.checkpoint","value":{"type":"checkpoint","number":1,"pending":false,"lease":{"bundle":"com.apple.Safari","pid":101,"window_id":1,"tab":0,"tabCount":1,"href":"https://example.org/repository"}}}"# + "\n"
+        var incoming = EventReader()
+        try incoming.accept(Data((packets + checkpoint).utf8)) { interrupted.receive($0) }
+        interrupted.receive(Event(type: "plan", steps: ["核对仓库", "核对发布页"]))
+        interrupted.receive(Event(type: "checkpoint", message: "已到仓库"))
+        interrupted.receive(Event(type: "step", number: 2))
+        interrupted.receive(Event(type: "action", name: "click"))
+        interrupted.state = .stopping
+        interrupted.receive(Event(type: "checkpoint", pending: true))
+        interrupted.complete(1)
+        precondition(interrupted.pending && interrupted.state == .stopped && interrupted.canResume)
+        precondition(interrupted.site == "example.org" && interrupted.lease?.href == "https://example.org/repository")
+        let resumed = interrupted.resumed(profile: defaultModel)
+        precondition(resumed.thread == interrupted.thread && resumed.id != interrupted.id && resumed.past.isEmpty)
+        precondition(resumed.plan == interrupted.plan && resumed.steps == 2 && resumed.totalCalls == 2)
+        let resumeRequest = resumed.requestBody
+        let resumeState = resumeRequest["state"] as! [String: Any]
+        let resumeProgress = resumeState["recovery"] as! [String: Any]
+        precondition(resumeProgress["pending"] as? Bool == true && resumeProgress["progress"] as? String == "已到仓库")
+        precondition(resumeState["lease"] != nil && JSONSerialization.isValidJSONObject(resumeRequest))
+        precondition((resumeRequest["messages"] as! [[String: String]]).count == 1 && resumed.draft.task == interrupted.draft.task)
+        resumed.receive(Event(type: "step", number: 1))
+        resumed.receive(Event(type: "observed", number: 1, calls: ["get_window_state"], images: 1))
+        precondition(resumed.steps == 3 && resumed.history.last?.number == 3)
+        resumed.receive(Event(type: "result", count: 4, images: 1, answer: "已验证", lease: interrupted.lease))
+        resumed.complete(0)
+        precondition(resumed.totalCalls == 6 && resumed.totalImages == 1 && resumed.canContinue && !resumed.canResume)
+        interrupted.reply = "从当前标签检查发布页"
+        let rebound = interrupted.resumed(profile: defaultModel, tabs: chosen.draft.tabs)
+        precondition(rebound.lease == nil && rebound.draft.usesTabs && rebound.draft.address == nil)
+        precondition(rebound.draft.task.contains(interrupted.reply) && rebound.thread == interrupted.thread)
+        precondition((rebound.requestBody["state"] as! [String: Any])["lease"] == nil)
+        let failedEarly = Run(chosen.draft)
+        failedEarly.complete(1)
+        precondition(failedEarly.needsSelection)
         print("图形界面管道、AG-UI 事件、模型、诊断、权限、对话、网址和任务状态测试通过")
     }
 }

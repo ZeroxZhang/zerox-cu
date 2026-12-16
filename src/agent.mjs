@@ -24,6 +24,19 @@ export function resultKey(results) {
   return hash.digest('base64');
 }
 
+// 有回读只说明看过界面。用户要查的内容被明确报告为未读到时，保留进度供继续。
+function incompleteInspection(intent, answer) {
+  if (/^(?:为什么|为何|如何|怎么|请解释|why |how )/i.test(intent.trim())) return false;
+  const text = answer.replace(/[*_\x60]/g, '');
+  if (/源代码|原始碼|源码|source code|page source/i.test(intent)) {
+    const missing = /(?:未能?|没(?:有|能)?|无法|不能|尚未)(?:直接|实际|成功|真正)?(?:读取?|看到?|访问|获取|查看|打开)(?:到|过)?(?:本页|该页|网页|页面|完整|原始|实际|的|\s){0,6}(?:源代码|原始碼|源码)(?:内容|正文)?(?=$|[，、。！？\s,.!])/;
+    if (missing.test(text) || /(?:could not|couldn't|unable to|did not|cannot|can't) (?:read|see|access|open) (?:the )?(?:page )?source\b/i.test(text)) return true;
+  }
+  if (!/右键|右鍵|开发者(?:工具|模式)|right[- ]click|devtools|developer tools/i.test(intent)) return false;
+  return /(?:没能|未能|无法|不能|没有)(?:自己|直接|成功|使用|执行|打开|进入){0,3}(?:右键|右鍵|开发者(?:工具|模式))/.test(text) ||
+    /(?:could not|couldn't|unable to|cannot|can't) (?:right[- ]click|open (?:devtools|developer tools))/i.test(text);
+}
+
 export async function runTask({ runtime, connection, task, intent = task, signal, thinking = 'high', maxTurns = 100, log = () => {} }) {
   let turns = 0, recovery = 0, premature = 0, errors = 0, force = false, repeats = 0;
   let previous = '', singleScrolls = 0;
@@ -52,6 +65,13 @@ export async function runTask({ runtime, connection, task, intent = task, signal
       if (!toolResults.length) {
         const answer = answerText(message);
         if (/^BLOCKED\b/i.test(answer)) return;
+        if (incompleteInspection(intent, answer)) {
+          if (!runtime.stats.actions && !runtime.pendingVerification && premature++ === 0 && /右键|右鍵|right[- ]click/i.test(intent)) {
+            const method = runtime.browser ? 'web.rightClick(ref) 或 web.rightClick({x,y})' : 'cua("right_click",{...w,element_token})';
+            agent.steer(userMessage('本轮尚未操作。需要右键时可用 ' + method + '。请核对目标后按原任务执行并回读。仍无法核实时以 BLOCKED 开头。'));
+          }
+          return;
+        }
         if ((!runtime.observed || runtime.pendingVerification || !answer || message.stopReason === 'length') && premature++ < 2) {
           agent.steer(userMessage('还缺少完成证据。先用 run_script 读取指定目标的最新实际界面，核实结果再答复。确实受阻时用 BLOCKED 开头。'));
         }
@@ -95,6 +115,7 @@ export async function runTask({ runtime, connection, task, intent = task, signal
       if (last.stopReason !== 'error' && last.stopReason !== 'aborted') {
         const answer = clean(answerText(last));
         if (/^BLOCKED\b/i.test(answer)) throw new Error(answer.replace(/^BLOCKED[\s:：-]*/i, ''));
+        if (incompleteInspection(intent, answer)) throw new Error(answer);
         if (!runtime.observed || runtime.pendingVerification || !answer || last.stopReason === 'length') {
           throw new Error('未得到经过界面回读的完整结果，不能确认完成。');
         }

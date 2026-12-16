@@ -3,11 +3,22 @@ import { httpUrl, waitWindow } from './browser.mjs';
 import { cropPage, defaultBrowser, pageRect } from './system.mjs';
 import { backgroundBundle, backgroundTitle, openBackgroundWindow } from './background-web.mjs';
 import { chromeWindow } from './input.mjs';
-import { mainWindows, browserControls, tabsOf, selectedTab, pageOf, label, windowTabs, readTabStrip, selectExisting, validateTabs } from './web-tabs.mjs';
+import { ContextMenu, pageMenuItems, popupMenus } from './web-menu.mjs';
+import { mainWindows, browserControls, tabsOf, selectedTab, pageOf, label, tabTitle, windowTabs,
+  readTabStrip, selectExisting, validateTabs, digest, TransitionError, PageChangedError } from './web-tabs.mjs';
 
 const wait = (ms, signal) => delay(ms, undefined, { signal });
 const pause = (signal, ms = 170) => wait(ms, signal);
 const sameSite = (a, b) => new URL(a).hostname.replace(/^www\./, '') === new URL(b).hostname.replace(/^www\./, '');
+const stripKey = titles => digest(JSON.stringify(titles));
+
+// 只接收操作后唯一新增且已激活的标签。去掉它应能还原原标签栏，不能把原有的其他标签接入任务。
+function isChildTab(action, tabs, active) {
+  if (!action?.strip || tabs.length !== action.count + 1 ||
+      (active !== action.tab + 1 && active !== tabs.length - 1)) return false;
+  return action.strip === stripKey(tabs.filter((_, i) => i !== active).map(tabTitle));
+}
+
 function addressField(state) {
   const page = pageOf(state);
   // 新建窗口时焦点也可能在起始页或侧栏。只接受唯一、可识别的浏览器地址栏。
@@ -23,7 +34,7 @@ function addressField(state) {
 const fingerprint = x => JSON.stringify([x.role, label(x), x.url, x.automation_id]);
 const geometry = x => x && [x.x, x.y, x.w ?? x.width, x.h ?? x.height].join(',');
 const actionable = new Set(['AXLink', 'AXButton', 'AXTextField', 'AXTextArea', 'AXMenuButton', 'AXPopUpButton',
-  'AXCheckBox', 'AXRadioButton', 'AXComboBox', 'AXSlider', 'AXDisclosureTriangle']);
+  'AXCheckBox', 'AXRadioButton', 'AXComboBox', 'AXSlider', 'AXDisclosureTriangle', 'AXMenuItem']);
 const roleName = x => ({ AXTextArea: 'textbox', AXTextField: 'textbox' })[x.role] || x.role.slice(2).toLowerCase();
 
 // 只读取选定 AXWebArea 的后代。工具栏、侧栏、其他标签和自动填充弹层都不属于这个子树。
@@ -75,7 +86,7 @@ export function describePage(state, page, options, generation) {
 
 // 适配网页操作到已有系统浏览器的专用窗口。所有与应用的交互仍然由传入的 CodeMode 调用完成。
 export class WebWindow {
-  constructor({ resolve = defaultBrowser, crop = cropPage, canSee = true, fast = false, resume, emit, picks,
+  constructor({ resolve = defaultBrowser, crop = cropPage, canSee = true, fast = false, resume, emit, picks, checkpoint, recovery,
     isolated = false, launch = openBackgroundWindow } = {}) {
     this.resolve = resolve;
     this.isolated = isolated;
@@ -84,6 +95,9 @@ export class WebWindow {
     this.canSee = canSee;
     this.fast = fast;
     this.resume = resume;
+    this.menu = ContextMenu.resume(resume?.menu);
+    this.checkpoint = checkpoint;
+    this.resumeIsolated = isolated && resume && recovery;
     if (picks || resume?.tabs) {
       if (isolated || (picks && resume)) throw new Error('已打开的标签页不能与独立窗口或其他对话混用。');
       this.picks = validateTabs(resume?.tabs ?? picks);
@@ -95,14 +109,16 @@ export class WebWindow {
     this.tab = 0;
   }
 
-  async state(call, shot = false, limit = 2000) {
+  async state(call, shot = false, limit = 2000, menuTarget = false) {
     const w = this.w;
     const read = () => call('get_window_state', { ...w, tree_format: 'elements', max_elements: limit,
       timeout_ms: 2500, include_screenshot: !!shot && this.canSee, ...(shot && this.canSee &&
       { max_image_dimension: 1600, screenshot_format: 'png' }) });
     // 大网页可能只返回半截标签栏。先核对完整标签栏，再读正文，保证操作使用最后一次读取的控件令牌。
     for (let attempt = 0; attempt < 3; attempt++) {
-      const strip = this.largePage ? await this.tabStrip(w, call) : null;
+      const strip = this.largePage ? await this.tabStrip(w, call, !!this.menu) : null;
+      // 长页面可能在菜单中途被截断。点菜单时仅用含标签栏与菜单的最新一次查询，防止后读正文使令牌失效。
+      if (strip && menuTarget) return { state: strip, strip };
       const { data, frame } = await read();
       if (!Array.isArray(data?.elements) || data.pid !== w.pid || data.window_id !== w.window_id) {
         throw new Error('无法验证任务窗口，请检查浏览器窗口是否仍在运行。');
@@ -111,17 +127,17 @@ export class WebWindow {
           !browserControls(data).some(x => x.role === 'AXTextField' && x.automation_id === 'zerox-cu.address'))) {
         throw new Error('无法核对独立后台窗口，未继续操作。');
       }
-      this.largePage = !!(this.picks && data.truncated);
+      this.largePage = !this.isolated && !!data.truncated;
       if (!this.largePage) return { state: data, frame, strip: data };
       // 点击后页面可能恰好更新。只重读，绝不为此重放操作。
       if (strip?.ui_tree_revision != null && strip.ui_tree_revision === data.ui_tree_revision &&
           pageOf(strip)?.url === pageOf(data)?.url) return { state: data, frame, strip };
     }
-    throw new Error('读取时页面发生变化，请重新读取后再操作。');
+    throw new TransitionError('读取时页面发生变化，请重新读取后再操作。');
   }
 
-  tabStrip(w, call) {
-    return readTabStrip(w, async (name, args) => (await call(name, args)).data);
+  tabStrip(w, call, includeMenus = false) {
+    return readTabStrip(w, async (name, args) => (await call(name, args)).data, includeMenus);
   }
 
   async windows(pid, call) {
@@ -163,28 +179,26 @@ export class WebWindow {
     if (browser.pids.length > 1) throw new Error('存在多个默认浏览器进程，无法唯一绑定。请保留目标实例后重试。');
     const pid = browser.pids[0];
     const before = pid ? await this.windows(pid, call) : [];
-    if (this.picks) {
+    if (this.resume) {
       const last = this.resume;
-      const index = last ? this.picks.findIndex(p => p.active && p.window_id === last.window_id &&
-        p.pid === last.pid && p.bundle === last.bundle && p.tab === last.tab && p.tabCount === last.tabCount) : 0;
-      if (index < 0) throw new Error('未能核对上次选中的标签页。请重新选择。');
-      await this.useExisting(index, before, call, signal);
-      if (last && last.href !== this.location) throw new Error('上次的任务页面已经改变，请重新选择标签页。');
-    } else if (this.resume) {
-      const last = this.resume;
+      if (this.picks) {
+        this.pickIndex = this.picks.findIndex(p => p.active && p.window_id === last.window_id &&
+          p.pid === last.pid && p.bundle === last.bundle && p.tab === last.tab && p.tabCount === last.tabCount &&
+          p.pageKey === digest(last.href));
+        if (this.pickIndex < 0) throw new Error('未能核对上次选中的标签页。请重新选择。');
+      }
       if (last.bundle !== browser.bundle || last.pid !== pid ||
           !before.some(w => w.window_id === last.window_id && (!this.isolated || w.title === backgroundTitle))) {
-        throw new Error('上次的浏览器窗口已关闭或浏览器已更换。请从「新建任务」重新开始。');
+        throw new PageChangedError(this.isolated ? '独立后台窗口已关闭，请编辑任务重新打开。' :
+          '上次的浏览器窗口已关闭或浏览器已更换。请重新选择任务页面。');
       }
       this.w = { pid, window_id: last.window_id };
-      const { state } = await this.state(call);
-      const root = pageOf(state);
-      if (!root || root.url !== last.href || selectedTab(state) !== last.tab || Math.max(1, tabsOf(state).length) !== last.tabCount) {
-        throw new Error('上次的任务页面已经改变。请切回原页面，或新建网页任务。');
-      }
-      this.location = root.url;
+      // 在首次读取得到完整、稳定的页面后统一复核。等待加载时不改变上一次的绑定。
+      this.location = last.href;
       this.tab = last.tab;
       this.tabCount = last.tabCount;
+    } else if (this.picks) {
+      await this.useExisting(0, before, call, signal);
     } else if (this.isolated) {
       this.w = await this.launch(url, signal);
       this.initial = this.expected = url;
@@ -193,8 +207,8 @@ export class WebWindow {
       this.w = await this.newWindow(url, pid, before, call, signal);
       if (this.chrome) this.initial = this.expected = url;
       else {
-        const { state } = await this.state(call, false, 400);
-        if (tabsOf(state).length > 1) throw new Error('新窗口包含多个标签，无法安全定位任务。');
+        const { strip } = await this.state(call, false, 400);
+        if (tabsOf(strip).length > 1) throw new Error('新窗口包含多个标签，无法安全定位任务。');
         await this.navigate(url, call, signal);
       }
     } else {
@@ -221,7 +235,7 @@ export class WebWindow {
   async useExisting(index, windows, call, signal) {
     const pick = this.picks[index];
     if (pick.bundle !== this.browser.bundle || !windows.some(w => w.pid === pick.pid && w.window_id === pick.window_id)) {
-      throw new Error('所选窗口已关闭或默认浏览器已更换，请重新选择标签页。');
+      throw new PageChangedError('所选窗口已关闭或默认浏览器已更换，请重新选择标签页。');
     }
     const w = { pid: pick.pid, window_id: pick.window_id };
     const href = await selectExisting(pick, () => this.tabStrip(w, call),
@@ -231,6 +245,9 @@ export class WebWindow {
     this.tab = pick.tab;
     this.tabCount = pick.tabCount;
     this.location = href;
+    this.menu = undefined;
+    this.navigation = undefined;
+    this.largePage = false;
     this.rect = undefined;
     this.refs.clear();
   }
@@ -239,21 +256,21 @@ export class WebWindow {
     const address = httpUrl(url);
     const w = { ...this.w, delivery_mode: 'background' };
     // 不使用 ⌘L。直接操作已确认的地址栏，并用回读后的新 token 提交。
-    let before = (await this.state(call, false, 500)).state;
-    if (this.fast && !addressField(before) && selectedTab(before) === this.tab && tabsOf(before).length <= this.tabCount) {
+    let { state: before, strip } = await this.state(call, false, 500);
+    if (this.fast && !addressField(before) && selectedTab(strip) === this.tab && tabsOf(strip).length <= this.tabCount) {
       await pause(signal, 85);
-      before = (await this.state(call, false, 500)).state;
+      ({ state: before, strip } = await this.state(call, false, 500));
     }
     const field = addressField(before);
-    if (!field || selectedTab(before) !== this.tab || tabsOf(before).length > this.tabCount) {
+    if (!field || selectedTab(strip) !== this.tab || tabsOf(strip).length > this.tabCount) {
       throw new Error('无法确认默认浏览器的地址栏，未输入网址。');
     }
     await call('set_value', { ...this.w, element_token: field.element_token, value: address });
     if (!this.fast) await pause(signal, 120);
     let verified;
     for (let n = 0; n < 4; n++) {
-      const { state } = await this.state(call, false, 500);
-      if (selectedTab(state) !== this.tab || tabsOf(state).length > this.tabCount) break;
+      const { state, strip } = await this.state(call, false, 500);
+      if (selectedTab(strip) !== this.tab || tabsOf(strip).length > this.tabCount) break;
       const current = addressField(state);
       try {
         if (current && new URL(current.value).href === address) {
@@ -267,71 +284,184 @@ export class WebWindow {
     if (!verified) throw new Error('无法确认地址栏中的网址，未按回车。请检查任务窗口。');
     if (this.isolated) await call('click', { ...w, element_token: verified });
     else await call('press_key', { ...w, element_token: verified, key: 'return' });
-    this.priorAddress = this.location;
+    this.priorAddress = this.location ?? pageOf(before)?.url;
     this.expected = address;
+    this.expectedSeen = true;
     this.rect = undefined;
     this.refs.clear();
     await wait(this.fast ? 60 : 550, signal);
   }
 
-  validate(strip, root, reading = false) {
-    if (!root) throw new Error('当前没有可核实的 HTTP 网页。请先等待页面加载。');
-    const current = this.picks && windowTabs(strip, this.browser.bundle).find(t => t.active);
-    if (this.picks && !current) throw new Error('无法确认当前选中的标签页，已停止。');
-    const count = current?.tabCount ?? tabsOf(strip).length, tab = current?.tab ?? selectedTab(strip);
-    if (this.initial && (count > 1 || !sameSite(this.initial, root.url))) {
-      throw new Error('默认浏览器启动时恢复了其他页面，无法唯一验证目标。已停止。');
-    }
-    const following = reading && this.following > Date.now();
-    const opened = !this.picks && following && count === this.tabCount + 1 && tab === count - 1;
-    if (!opened && (Math.max(1, count) !== this.tabCount || tab !== this.tab)) throw new Error('任务窗口的标签已被切换。请先切回目标标签。');
-    if (this.location && root.url !== this.location && !following && !this.expected) {
-      throw new Error('任务标签的地址已改变，未继续读取或输入。请先检查目标页面。');
-    }
-    if (!reading && this.location !== root.url) throw new Error('页面已更新，先重新读取后再操作。');
-    if (this.expected && !sameSite(this.expected, root.url)) {
-      throw new Error('跳转后的站点与目标不同，未读取该页面。');
-    }
-    if (opened) { this.tabCount = count; this.tab = tab; }
-    return current;
+  // 只在任务自己的点击、提交之后开启跟踪。标签标题只在适配器内比较，不进入日志、模型或续跑数据。
+  follow(strip, link) {
+    const titles = tabsOf(strip).map(tabTitle);
+    this.navigation = { until: Date.now() + 15000, tab: this.tab, count: this.tabCount,
+      strip: titles.length ? stripKey(titles) : undefined, link: /^https?:\/\//i.test(link) ? link : undefined };
   }
 
+  get following() { return this.navigation?.until > Date.now(); }
+
+  async clickPage(strip, link, input, call) {
+    let address;
+    try { if (link) address = httpUrl(link, this.location); } catch { /* 脚本按钮无可验证的目标网址。 */ }
+    const before = address && !this.isolated ? await this.windows(this.w.pid, call) : [];
+    await call('click', { ...this.w, ...input, delivery_mode: 'background' });
+    this.follow(strip, address);
+    if (address && this.lease) {
+      // 点击与回读之间也可能中止。只保存目标和原标签栏的摘要，继续时必须重新匹配，不能重放点击。
+      const hop = { target: digest(address), strip: this.navigation.strip, expires: Date.now() + 120000 };
+      const { menu, ...page } = this.lease;
+      this.checkpoint?.({ lease: { ...page, hop }, pending: true });
+    }
+    if (before.some(w => w.window_id === this.w.window_id)) this.navigation.windows = before.map(w => w.window_id);
+  }
+
+  // 有的站点把链接交给新窗口。仅检查同一进程内唯一新增窗口的标签栏，网址必须与刚点击的链接完全一致。
+  async checkPopup(call) {
+    const { windows, link } = this.navigation;
+    if (!windows) return false;
+    const pid = this.w.pid;
+    const added = (await this.windows(pid, call)).filter(w => !windows.includes(w.window_id));
+    if (added.length !== 1) return false;
+    const w = { pid, window_id: added[0].window_id };
+    const strip = await this.tabStrip(w, call);
+    const current = windowTabs(strip, this.browser.bundle).find(t => t.active);
+    if (current?.tabCount !== 1 || current.pageKey !== digest(link)) return false;
+    this.w = w;
+    this.location = link;
+    this.tab = 0;
+    this.tabCount = 1;
+    this.navigation = undefined;
+    this.largePage = false;
+    this.refs.clear();
+    this.rect = undefined;
+    if (this.picks) {
+      this.pickIndex = this.picks.length;
+      this.picks = [...this.picks, current];
+    }
+    return true;
+  }
+
+  validate(strip, root, reading = false) {
+    if (!root) throw new TransitionError('当前没有可核实的 HTTP 网页。请先等待页面加载。');
+    const href = httpUrl(root.url);
+    const tabs = tabsOf(strip), tab = selectedTab(strip, tabs), tabCount = Math.max(1, tabs.length);
+    if (tab < 0) throw new PageChangedError('未能确认唯一的任务标签页，请检查当前页面。');
+    // 新启动的系统浏览器可能恢复私人页面。首次须见到目标站点，或已通过地址栏验证提交了该网址。
+    if (reading && this.expected === href) this.expectedSeen = true;
+    const verified = this.isolated || this.expectedSeen;
+    if (this.initial && (tabCount > 1 || (!verified && !sameSite(this.initial, href)))) {
+      throw new TransitionError('默认浏览器启动时恢复了其他页面，无法唯一验证目标。已停止。');
+    }
+    const hop = !this.lease && this.resume?.hop;
+    const reconnect = hop?.expires > Date.now() && hop.target === digest(href);
+    const action = reading && (this.following ? this.navigation :
+      reconnect ? { tab: this.tab, count: this.tabCount, strip: hop.strip, sawLink: true } : undefined);
+    const child = isChildTab(action, tabs, tab);
+    if (!child && (tabCount !== this.tabCount || tab !== this.tab)) {
+      throw new PageChangedError('任务窗口的标签已被切换。请重新选择标签页继续。');
+    }
+    if (child) {
+      // 新标签的标题先于网页树更新。此时 AX 可能仍返回上一页，不能把它记作新页或向模型交付。
+      if (action.link) {
+        const title = tabTitle(tabs[tab]);
+        const link = new URL(action.link);
+        const path = link.host.replace(/^www\./, '') + link.pathname;
+        if (title.replace(/^https?:\/\//, '').replace(/^www\./, '').startsWith(path)) action.sawLink = true;
+        if (sameSite(action.link, href) && href !== this.location) action.sawLink = true;
+      }
+      if (href === this.location && href !== action.link && !reconnect) throw new TransitionError('新标签正在加载，请稍后读取。');
+      if (this.picks && !action.sawLink) throw new PageChangedError('无法核对新标签的来源，请选择目标标签页继续。');
+    }
+    if (this.location && href !== this.location && !action && !this.expected && !(reading && !this.lease && this.resumeIsolated)) {
+      throw new PageChangedError(this.isolated ? '任务页面的地址已改变，请核对独立窗口后继续。' :
+        '任务标签的地址已改变。请重新选择标签页继续。');
+    }
+    if (!reading && this.location !== href) throw new Error('页面已更新，先重新读取后再操作。');
+    if (this.expected && !verified && !sameSite(this.expected, href)) throw new TransitionError('跳转后的站点与目标不同，未读取该页面。');
+    if (this.expected && this.expected !== this.priorAddress && href === this.priorAddress) {
+      throw new TransitionError('地址栏已提交，但目标网页尚未加载。请等候后再读取，避免重复跳转。');
+    }
+
+    const lease = { ...this.w, href, bundle: this.browser.bundle, tab, tabCount };
+    if (this.picks) {
+      const current = windowTabs(strip, this.browser.bundle).find(t => t.active);
+      if (!current || current.tab !== tab) throw new TransitionError('无法确认当前选中的标签页，已停止。');
+      // 原有相对编号保持不变；只把经核对的新页追加到任务范围，其他窗口保持原样。
+      lease.tabs = this.picks.map((p, i) => {
+        if (p.window_id !== current.window_id) return p;
+        if (!child && i === this.pickIndex) return current;
+        return { ...p, tab: child && p.tab >= tab ? p.tab + 1 : p.tab, tabCount, windowKey: current.windowKey, active: false };
+      });
+      if (child) lease.tabs.push(current);
+    }
+    return lease;
+  }
+
+  // 探测时不改变当前绑定，连续读取得到稳定结果后一次性更新窗口、标签、地址和可继续的页面。
   commitRead(lease) {
+    const moved = this.location !== lease.href || this.tab !== lease.tab || this.tabCount !== lease.tabCount;
+    if (lease.menu) this.menu?.confirm(lease.menu);
     this.lease = lease;
-    if (lease.tabs) this.picks = lease.tabs;
+    this.location = lease.href;
+    this.tab = lease.tab;
+    this.tabCount = lease.tabCount;
+    if (lease.tabs) {
+      this.picks = lease.tabs;
+      this.pickIndex = lease.tabs.findIndex(t => t.window_id === lease.window_id && t.tab === lease.tab);
+    }
+    if (moved || !this.following) this.navigation = undefined;
     this.openingChrome = false;
-    this.expected = this.priorAddress = this.initial = this.following = undefined;
+    this.expectedSeen = false;
+    this.expected = this.priorAddress = this.initial = undefined;
   }
 
   async snapshot(options, call, signal, accept) {
-    let state, root, frame, strip;
-    for (let n = 0; n < 9; n++) {
-      ({ state, frame, strip } = await this.state(call, options.include_screenshot));
-      root = pageOf(state);
-      const oldPage = this.expected && this.priorAddress && this.expected !== this.priorAddress && root?.url === this.priorAddress;
-      if (root && !oldPage && (!this.expected || sameSite(this.expected, root.url))) break;
-      if (n < 8) await wait(this.fast ? [80, 160, 245, 345][n] ?? 550 : 320, signal);
-    }
-    const current = this.validate(strip, root, true);
-    if (this.expected && this.expected !== this.priorAddress && root.url === this.priorAddress) {
-      throw new Error('地址栏已提交，但目标网页尚未加载。请等候后再读取，避免重复跳转。');
+    let state, root, frame, strip, lease;
+    for (let n = 0; ; n++) {
+      try {
+        root = undefined;
+        ({ state, frame, strip } = await this.state(call, options.include_screenshot));
+        root = pageOf(state);
+        const hop = !this.lease && this.resume?.hop;
+        if (hop?.expires > Date.now() && n < 5 && root && digest(root.url) !== hop.target) {
+          throw new TransitionError('正在核对中断时的跳转。');
+        }
+        lease = this.validate(strip, root, true);
+        if (this.following && !this.navigation.waited && this.navigation.link && this.navigation.link !== this.location && lease.href === this.location) {
+          // 异步路由可能先更新控件，几百毫秒后才更换地址。筛选过的旧快照与整页快照也不能直接比较。
+          if ([1, 3, 5].includes(n) && await this.checkPopup(call)) continue;
+          if (n < 6) throw new TransitionError('正在等待链接打开。');
+          this.navigation.waited = true;
+        }
+        break;
+      } catch (error) {
+        const reconnecting = !this.lease && this.resume?.hop?.expires > Date.now();
+        if (!(error instanceof TransitionError) || n >= 10 || (root && !this.following && !this.expected && !reconnecting && n >= 2)) throw error;
+        await wait(this.fast ? [80, 160, 245, 345][n] ?? 550 : 400, signal);
+      }
     }
     const scope = options.scope_ref ? this.refs.get(options.scope_ref) : null;
     if (options.scope_ref && !scope) throw new Error('范围引用已过期，请重新读取。');
     const { index, ...page } = describePage(state, root, { ...options, scope: scope?.element_index }, ++this.generation);
+    if (this.menu && (lease.href !== this.location || lease.tab !== this.tab)) this.menu = undefined;
+    const menuState = this.menu ? strip : state;
+    const menus = popupMenus(menuState);
+    const contextMenu = this.menu?.describe(menuState, menus, contentOf(menuState, pageOf(menuState)), root.frame, this.generation, index);
+    if (contextMenu) lease.menu = this.menu.stamp;
+    if (!contextMenu && (this.menu?.kind || menus.length)) this.menu = undefined;
+    const inspectorOpen = strip.elements.some(x => x.role === 'AXWebArea' && /^devtools:\/\//i.test(x.url) &&
+      x.parent_index === pageOf(strip)?.parent_index && x.frame?.w > 40 && x.frame.h > 40);
     this.refs = index;
-    this.location = root.url;
     this.geometry = geometry(root.frame);
     const rect = frame && pageRect(state, root);
     const image = rect && await this.crop(frame, state, rect, signal);
     this.rect = image && rect;
-    const lease = { ...this.w, href: root.url, bundle: this.browser.bundle, tab: this.tab, tabCount: this.tabCount };
-    if (current) {
-      lease.tabs = this.picks.map((p, i) => i === this.pickIndex ? current : p.window_id !== current.window_id ? p :
-        { ...p, windowKey: current.windowKey, active: false });
-    }
     accept(image, lease, label(root));
-    return { ...page, page: { url: root.url, title: label(root) }, screenshot: this.rect };
+    return { ...page, page: { url: root.url, title: label(root), ...(inspectorOpen && { inspectorOpen }) }, screenshot: this.rect,
+      contextMenu, ...(menus.length && !contextMenu && { notice: '窗口中有无法核实来源的菜单，请先关闭后再继续。' }),
+      missingFrame: options.include_screenshot && this.canSee && !image,
+      waiting: this.navigation?.waited && lease.href === this.location };
   }
 
   async perform(name, args, call, signal, accept) {
@@ -339,32 +469,50 @@ export class WebWindow {
     if (!this.opened) throw new Error('请先 web.open()。');
     if (name === 'get_browser_state') return this.snapshot(args, call, signal, accept);
     const hover = name === 'browser_pointer' && args.action === 'hover';
-    const coordinates = name === 'browser_click' && !args.ref;
-    const { state, strip } = await this.state(call, hover || coordinates);
+    const secondary = name === 'browser_right_click';
+    const clicking = name === 'browser_click' || secondary;
+    const coordinates = clicking && !args.ref;
+    const menuTarget = this.menu?.kind === 'browser' ||
+      (this.menu?.kind === 'page' && name === 'browser_click' && this.refs.get(args.ref)?.role === 'AXMenuItem');
+    const { state, strip } = await this.state(call, hover || coordinates, 2000, menuTarget);
     const page = pageOf(state);
     this.validate(strip, page);
     const w = this.w;
+    const menus = popupMenus(state);
+    if ((menus.length || this.menu?.kind === 'browser' || name === 'browser_dismiss_menu') &&
+        !(name === 'browser_tabs' && !args.tabId)) {
+      if (!this.menu) throw new Error('没有可核实的任务右键菜单，未操作。请先检查页面。');
+      const choice = this.menu.selection(state, menus, name, args.ref);
+      this.menu = this.rect = this.navigation = undefined;
+      this.refs.clear();
+      if (choice.dismiss) await call('press_key', { ...w, key: 'escape', delivery_mode: 'background' });
+      else await call('click', { ...w, element_token: choice.token, delivery_mode: 'background' });
+      return { status: choice.inspect ? 'inspect' : 'sent' };
+    }
+    if (name !== 'browser_tabs' || args.tabId) this.menu = undefined;
     if (name === 'browser_tabs') {
       if (this.picks) {
         const tabs = this.picks.map((p, i) => ({ tab_id: 'tab-' + (i + 1), active: this.pickIndex === i, title: p.title }));
         if (args.tabId && args.tabId !== this.target().tab_id) {
           const index = tabs.findIndex(t => t.tab_id === args.tabId);
           if (index < 0) throw new Error('只能切换到用户选中的标签页。');
-          if (this.expected || this.following) throw new Error('请先回读当前页，再切换到下一个标签页。');
+          if (this.expected) throw new Error('请先回读当前页，再切换到下一个标签页。');
           await this.useExisting(index, await this.windows(w.pid, call), call, signal);
         }
         return { tabs, target: this.target() };
       }
-      const tabs = tabsOf(state).map((x, i) => ({ tab_id: 'tab-' + (i + 1), active: i === this.tab, title: label(x) }));
+      const tabs = tabsOf(strip).map((x, i) => ({ tab_id: 'tab-' + (i + 1), active: i === this.tab, title: tabTitle(x) }));
       if (!tabs.length) tabs.push({ ...this.target(), active: true, title: label(page) });
       if (args.tabId && args.tabId !== this.target().tab_id) {
         const idx = tabs.findIndex(x => x.tab_id === args.tabId);
-        const token = tabsOf(state)[idx]?.element_token;
-        if (!token || idx < 0 || idx >= this.tabCount) throw new Error('此标签不属于任务窗口。');
-        await call('click', { ...w, element_token: token });
-        await wait(400, signal);
+        const pick = windowTabs(strip, this.browser.bundle).find(t => t.tab === idx);
+        if (!pick) throw new Error('无法唯一确认此任务标签。');
+        this.location = await selectExisting(pick, () => this.tabStrip(w, call),
+          token => call('click', { ...w, element_token: token, delivery_mode: 'background' }), signal);
         this.tab = idx;
-        this.following = Date.now() + 15000;
+        this.navigation = undefined;
+        this.refs.clear();
+        this.rect = undefined;
       }
       return { tabs, target: this.target() };
     }
@@ -375,8 +523,7 @@ export class WebWindow {
         const links = contentOf(state, page).filter(x => x.role === 'AXLink' && x.url === address &&
           x.element_token && x.enabled !== false);
         if (links.length) {
-          await call('click', { ...w, element_token: links[0].element_token });
-          this.following = Date.now() + 15000;
+          await this.clickPage(strip, address, { element_token: links[0].element_token }, call);
         } else {
           if (this.picks) throw new Error('已选标签页只允许通过页内链接跳转，未新建或替换窗口。');
           if (this.openingChrome) throw new Error('已尝试打开新窗口，请先核对上一次操作。');
@@ -384,25 +531,33 @@ export class WebWindow {
           this.w = await this.newWindow(address, w.pid, await this.windows(w.pid, call), call, signal);
           this.tab = 0;
           this.tabCount = 1;
-          this.initial = address;
+          this.navigation = undefined;
+          this.initial = this.expected = address;
         }
         this.priorAddress = this.location;
-        this.expected = address;
         this.rect = undefined;
         this.refs.clear();
       } else await this.navigate(args.url, call, signal);
       return { status: 'navigated', url: args.url };
     }
     const pos = {};
-    let frame;
+    let frame, link, point;
     if (args.ref) {
       const old = this.refs.get(args.ref);
       const nodes = contentOf(state, page);
-      const fresh = old && nodes.find(x => x.element_index === old.element_index && fingerprint(x) === fingerprint(old));
-      if (!fresh?.element_token) throw new Error('网页控件已经变化。请重新 web.read()，使用新引用。');
+      const id = old && fingerprint(old);
+      let fresh = old && nodes.find(x => x.element_index === old.element_index && fingerprint(x) === id);
+      // 页面异步填充会使后面的 AX 序号整体移动。只为唯一的同名同地址链接换用本次读取的新令牌。
+      if (!fresh && clicking && old?.role === 'AXLink' && /^https?:\/\//i.test(old.url)) {
+        const matches = nodes.filter(x => x.role === 'AXLink' && fingerprint(x) === id);
+        if (matches.length === 1) fresh = matches[0];
+      }
+      if (!fresh?.element_token || fresh.enabled === false) throw new Error('网页控件已经变化。请重新 web.read()，使用新引用。');
       frame = fresh.frame;
+      if (frame) point = { x: frame.x + frame.w / 2, y: frame.y + frame.h / 2 };
+      if (fresh.role === 'AXLink') link = fresh.url;
       pos.element_token = fresh.element_token;
-    } else if (name === 'browser_click') {
+    } else if (clicking) {
       const updated = pageRect(state, page);
       if (!this.rect || !updated || ['left','top','width','height'].some(k => this.rect[k] !== updated[k]) ||
         this.geometry !== geometry(page.frame) || ![args.x,args.y].every(Number.isFinite) ||
@@ -411,13 +566,25 @@ export class WebWindow {
       }
       pos.x = this.rect.left + args.x;
       pos.y = this.rect.top + args.y;
+      const win = state.window_bounds;
+      const x = win.x + pos.x * win.width / state.screenshot_width;
+      const y = win.y + pos.y * win.height / state.screenshot_height;
+      point = { x, y };
+      const links = contentOf(state, page).filter(({ role, frame: f, url }) => role === 'AXLink' && url &&
+        f && x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h);
+      if (links.length === 1) link = links[0].url;
     }
     this.rect = undefined;
     this.refs.clear();
     const delivery_mode = 'background';
-    if (name === 'browser_click') {
-      await call('click', { ...w, ...pos, delivery_mode });
-      this.following = Date.now() + 15000;
+    if (secondary) {
+      // 右键不会授予跳转到链接或新标签的权限。即使投递结果不确定，也只回读，绝不补发左键。
+      this.navigation = undefined;
+      const menu = new ContextMenu(point, pageMenuItems(contentOf(state, page), page.frame));
+      await call('right_click', { ...w, ...pos, delivery_mode });
+      this.menu = menu;
+    } else if (name === 'browser_click') {
+      await this.clickPage(strip, link, pos, call);
     } else if (name === 'browser_pointer' && args.action === 'scroll') {
       const delta = Number(args.delta_y);
       if (!Number.isFinite(delta) || delta === 0) throw new Error('滚动距离无效。');
@@ -440,7 +607,7 @@ export class WebWindow {
       if (content) await call('type_text', { ...key, text: content, literal: true });
       if (submit) {
         await call('press_key', { ...key, key: 'return' });
-        this.following = Date.now() + 15000;
+        this.follow(strip);
       }
     } else throw new Error('网页操作缺少有效引用或参数。');
     return { status: 'sent' };

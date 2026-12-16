@@ -17,7 +17,7 @@ const help = [
   '  zerox-cu doctor [--json]     分别检查系统、引擎、驱动、权限和模型配置',
   '    --live                     测试图片输入和工具调用，不发送桌面内容',
   '    --request-permissions      让 CuaDriver 请求缺少的系统权限',
-  '  zerox-cu tools               查看自动封装的工具',
+  '  zerox-cu tools               查看网页和桌面右键等内置操作，以及自动保存的模板',
   '',
   '  --provider deepseek|openai|openrouter|custom    默认 DeepSeek V4.1 Flash',
   '  --provider openrouter [--model 厂商/模型]    使用 OPENROUTER_API_KEY，默认 deepseek/deepseek-v4.1-flash',

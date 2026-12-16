@@ -118,6 +118,17 @@ test('网页入口不能请求把用户的窗口切到前台', async () => {
   web.started = true;
   web.target = { target_id: 2, tab_id: 'tab-1' };
   await assert.rejects(web.invoke('click', { ref: 'p1:4', foreground: true }, () => assert.fail()), /后台/);
+  await assert.rejects(web.invoke('rightClick', { ref: 'p1:4', foreground: true }, () => assert.fail()), /后台/);
+});
+
+test('桌面 click 请求右键时只调用右键，执行记录与模板都不会当成普通点击', async () => {
+  const { rt, calls } = fixture();
+  const r = await rt.execute('const w={pid:17,window_id:21};await cua("click",{...w,button:"right",x:4,y:7});return cua("get_window_state",w)');
+  assert.equal(r.isError, false, r.content[0].text);
+  assert.deepEqual(calls[0], { name: 'right_click', args: { ...w, x: 4, y: 7, delivery_mode: 'background' } });
+  assert.deepEqual(r.details.calls, ['right_click', 'get_window_state']);
+  assert.deepEqual(rt.traces, r.details.calls);
+  rt.close();
 });
 
 test('驱动用文本报告目标隐藏或用户占用时也要停止，脚本不能捕获后继续输入', async () => {

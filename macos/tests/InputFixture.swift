@@ -1,10 +1,16 @@
 import AppKit
 
+@MainActor final class ProbeButton: NSButton {
+    var rightClicks = 0
+    override func rightMouseDown(with event: NSEvent) { rightClicks += 1 }
+}
+
 // 自检专用的后台窗口。仅比较指针、前台进程和剪贴板变化次数，不记录它们的原始值。
 @MainActor final class Fixture: NSObject, NSApplicationDelegate {
     let window = NSWindow(contentRect: NSRect(x: 40, y: 100, width: 350, height: 130),
                           styleMask: [.titled], backing: .buffered, defer: false)
     let field = NSTextField(frame: NSRect(x: 24, y: 77, width: 300, height: 25))
+    let button = ProbeButton(frame: NSRect(x: 20, y: 18, width: 170, height: 35))
     var clicks = 0
     var activated = false
     var tookFront = false
@@ -25,8 +31,9 @@ import AppKit
         window.title = "zerox-cu input fixture"
         field.setAccessibilityLabel("Probe field")
         field.stringValue = "initial"
-        let button = NSButton(title: "Probe button", target: self, action: #selector(clicked))
-        button.frame = NSRect(x: 20, y: 18, width: 170, height: 35)
+        button.title = "Probe button"
+        button.target = self
+        button.action = #selector(clicked)
         window.contentView?.addSubview(field)
         window.contentView?.addSubview(button)
         window.orderBack(nil)
@@ -73,7 +80,7 @@ import AppKit
               "cursorUnchanged": NSEvent.mouseLocation == cursor && pointer == CGEvent(source: nil)?.location,
               "pointerActivity": movements != pointerCounts(),
               "pasteboardUnchanged": changes == NSPasteboard.general.changeCount,
-              "clicks": clicks, "field": field.stringValue])
+              "clicks": clicks, "rightClicks": button.rightClicks, "field": field.stringValue])
     }
 
     func send(_ result: [String: Any]) {

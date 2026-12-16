@@ -83,7 +83,8 @@ let actions = [
     "run_steps": "连续操作", "verify_state": "验证界面", "bring_to_front": "切换窗口", "set_window_frame": "调整窗口",
     "zoom": "放大检查", "get_screen_size": "读取屏幕尺寸", "get_guide": "读取操作说明", "get_cursor_position": "定位指针",
     "browser_navigate": "打开网页", "get_browser_state": "读取网页",
-    "browser_click": "点击网页", "browser_type": "填写网页", "browser_pointer": "滚动或悬停",
+    "browser_click": "点击网页", "browser_right_click": "右键点击网页", "browser_type": "填写网页", "browser_pointer": "滚动或悬停",
+    "rightClick": "右键点击", "dismissMenu": "关闭右键菜单",
     "open": "打开任务网页", "search": "搜索公开网页", "attach": "核对所选标签页", "resume": "核对上次的页面",
     "read": "读取网页", "find": "在网页内查找",
     "go": "前往网页", "hover": "悬停", "type": "填写网页", "tabs": "查看任务标签", "selectTab": "切换任务标签"
@@ -181,6 +182,14 @@ final class Run: ObservableObject, Identifiable {
     @Published var totalImages = 0
     @Published var turns = 0
     private var pendingActions = [String]()
+    private var progress = ""
+    private var recovery: [String: Any]?
+    private var previousCalls = 0
+    private var previousImages = 0
+    private(set) var previousSteps = 0
+    private(set) var previousDuration: TimeInterval = 0
+    @Published private(set) var pending = false
+    @Published private var changedPage = false
 
     init(_ draft: Draft, profile: ModelSettings = ModelSettings()) {
         self.draft = draft
@@ -196,6 +205,7 @@ final class Run: ObservableObject, Identifiable {
         messages.append(["id": id.uuidString + "-user", "role": "user", "content": draft.trimmed])
         var state = [String: Any]()
         if let lease, draft.mode == .web { state["lease"] = lease.state }
+        state["recovery"] = recovery
         return ["threadId": thread.uuidString, "runId": id.uuidString, "state": state, "messages": messages,
                 "tools": [], "context": [], "forwardedProps": [String: Any]()]
     }
@@ -204,16 +214,77 @@ final class Run: ObservableObject, Identifiable {
         state == .success && (draft.mode == .desktop || lease != nil)
     }
 
+    var canResume: Bool { state == .failed || state == .stopped }
+    var canReselect: Bool { canResume && draft.mode == .web && draft.browser == .system }
+    var needsSelection: Bool { canReselect && (changedPage || (lease == nil && (pending || draft.usesTabs))) }
+    var resumeTask: String {
+        let extra = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        return extra.isEmpty ? draft.trimmed : draft.trimmed + "\n\n补充说明\n" + extra
+    }
+
+    // 继续使用原对话，只把进度摘要和已核实的页面交给新引擎。历史画面仅留在本机，不能用于点击。
+    func resumed(profile: ModelSettings, tabs: [WebTab]? = nil) -> Run {
+        var next = draft
+        next.task = resumeTask
+        if let tabs { next.useTabs(tabs) }
+        let run = Run(next, profile: profile)
+        run.past = past
+        run.thread = thread
+        run.lease = tabs == nil ? lease : nil
+        run.browserName = browserName
+        run.browserPID = browserPID
+        run.plan = plan
+        run.frames = frames
+        run.previousDuration = previousDuration + max(0, (finished ?? Date()).timeIntervalSince(started))
+        run.steps = steps
+        run.previousSteps = steps
+        run.totalCalls = totalCalls
+        run.previousCalls = totalCalls
+        run.totalImages = totalImages
+        run.previousImages = totalImages
+        run.pending = pending
+        run.progress = progress
+        let recent = history.compactMap { item -> String? in
+            guard let number = item.number else { return nil }
+            return String(("\(number) " + item.text + (item.failed ? "（遇阻）" : "") +
+                           (item.page.map { " · " + $0 } ?? "")).prefix(240))
+        }
+        run.recovery = ["steps": steps, "pending": pending, "recent": Array(recent.suffix(12)), "plan": plan,
+                        "issue": String((issue ?? state.label).prefix(900)), "progress": progress]
+        run.history = history
+        run.history.append(Record(text: tabs == nil ? "继续任务" : "从重新选择的标签页继续",
+                                  details: pending ? "先检查上次操作是否已生效" : "重新核对当前界面"))
+        run.phase = "正在恢复任务进度"
+        return run
+    }
+
+    private func addPreview(_ event: Event, step: Int) {
+        guard let raw = event.preview, let data = Data(base64Encoded: raw), let image = NSImage(data: data) else { return }
+        if frames.last?.step == step { frames.removeLast() }
+        frames.append(PreviewFrame(step: step, image: image, reviewScreen: event.reviewScreen))
+        if frames.count > 6 { frames.removeFirst() }
+    }
+
     func receive(_ event: Event) {
-        if state == .stopping && event.type != "result" { return }
+        if state == .stopping && !["result", "checkpoint", "observed"].contains(event.type) { return }
+        let step = event.number.map { previousSteps + $0 } ?? steps
         switch event.type {
         case "phase": phase = event.message ?? phase
         case "browser":
             browserName = event.name
             if draft.browser == .isolated, let pid = event.pid { browserPID = pid }
         case "step":
-            steps = event.number ?? steps
+            steps = step
             phase = "正在执行第 \(steps) 步"
+        case "checkpoint":
+            if let value = event.pending { pending = value }
+            if let value = event.needsSelection { changedPage = value }
+            if let message = event.message { progress = message }
+            if let current = event.lease {
+                lease = current
+                pageHost = URL(string: current.href)?.host
+            }
+            addPreview(event, step: step)
         case "action":
             let label = actions[event.operation ?? event.name ?? ""] ?? "正在操作"
             phase = event.scanned.map { "本机识别 · 第 \($0) 屏 · \(label)" } ?? label
@@ -224,13 +295,10 @@ final class Run: ObservableObject, Identifiable {
             if let host = event.pageHost { pageHost = host }
             let count = event.images ?? 0
             totalImages += count
-            if let raw = event.preview, let data = Data(base64Encoded: raw), let preview = NSImage(data: data) {
-                frames.append(PreviewFrame(step: event.number ?? steps, image: preview, reviewScreen: event.reviewScreen))
-                if frames.count > 6 { frames.removeFirst() }
-            }
+            addPreview(event, step: step)
             let ms = event.elapsed ?? 0
             let duration = ms < 1000 ? "\(ms) 毫秒" : String(format: "%.1f 秒", Double(ms) / 1000)
-            let detail = duration + (count > 0 ? "  ·  \(count) 张回传图" : "")
+            let detail = (event.message.map { $0 + "  ·  " } ?? "") + duration + (count > 0 ? "  ·  \(count) 张回传图" : "")
             let failed = event.failed == true
             let raw = actionTitle(event.calls ?? [])
             let title: String
@@ -241,18 +309,18 @@ final class Run: ObservableObject, Identifiable {
             } else {
                 title = actionSummary(event.operations ?? event.calls ?? [])
             }
-            history.append(Record(number: event.number, text: title, details: detail, failed: failed,
+            history.append(Record(number: step, text: title, details: detail, failed: failed,
                                   page: event.pageTitle, actions: title == raw ? nil : raw))
-            phase = failed ? "正在检查上一步的结果" : "模型正在核对结果"
+            if state != .stopping { phase = failed ? "正在检查上一步的结果" : "模型正在核对结果" }
         case "plan": plan = event.steps ?? []
         case "notice":
             if let text = event.message { history.append(Record(text: text)) }
         case "error": issue = event.message
         case "result":
             answer = event.answer
-            lease = event.lease
-            totalImages = event.images ?? totalImages
-            totalCalls = event.count ?? totalCalls
+            lease = event.lease ?? lease
+            if let images = event.images { totalImages = previousImages + images }
+            if let count = event.count { totalCalls = previousCalls + count }
             turns = event.turns ?? turns
         default: break
         }
@@ -261,7 +329,7 @@ final class Run: ObservableObject, Identifiable {
     func complete(_ code: Int32) {
         finished = Date()
         if !pendingActions.isEmpty {
-            history.append(Record(number: steps, text: actionSummary(pendingActions), details: "这一步中途停止，请检查实际界面。"))
+            history.append(Record(number: steps, text: actionSummary(pendingActions), details: "这一步中途停止，请检查实际界面。", failed: true))
             pendingActions.removeAll()
         }
         if answer != nil && code == 0 {
@@ -417,12 +485,28 @@ final class Workspace: ObservableObject {
 
     func start() {
         guard panel == nil, !isRunning else { return }
-        if let prior = viewing { followUp(prior); return }
+        if let prior = viewing {
+            if prior.canResume { resume(prior) } else { followUp(prior) }
+            return
+        }
         guard canStart else { return }
         guard requiredIssue == nil else { panel = .environment; return }
         guard !draft.needsTabSelection else { panel = .tabs; return }
         let run = Run(draft, profile: model)
         draft = Draft()
+        execute(run)
+    }
+
+    func resume(_ prior: Run, tabs: [WebTab]? = nil) {
+        guard prior.id == selected, !isRunning, !testing, panel == nil, prior.canResume,
+              prior.resumeTask.utf16.count <= 32000 else { return }
+        guard prior.profile.canContinue(with: model) else { panel = .model; return }
+        guard requiredIssue == nil else { panel = .environment; return }
+        if let tabs {
+            guard prior.canReselect, !tabs.isEmpty else { return }
+        } else if prior.needsSelection { panel = .tabs; return }
+        let run = prior.resumed(profile: model, tabs: tabs)
+        history.removeAll { $0.id == prior.id }
         execute(run)
     }
 

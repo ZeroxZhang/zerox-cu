@@ -58,7 +58,7 @@ struct RunView: View {
             }
             Spacer()
             TimelineView(.periodic(from: run.started, by: 1)) { context in
-                let seconds = max(0, Int((run.finished ?? context.date).timeIntervalSince(run.started)))
+                let seconds = max(0, Int(run.previousDuration + (run.finished ?? context.date).timeIntervalSince(run.started)))
                 Text(String(format: "%02d:%02d", seconds / 60, seconds % 60))
                     .font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
             }
@@ -136,7 +136,7 @@ struct RunView: View {
 
     @ViewBuilder private var composer: some View {
         VStack(spacing: 8) {
-            if run.canContinue && !run.profile.canContinue(with: app.model) {
+            if (run.canContinue || run.canResume) && !run.profile.canContinue(with: app.model) {
                 HStack {
                     Text("切回 " + (run.profile.provider == .openrouter ? run.profile.title : run.profile.destination) + " 后可继续原对话。")
                         .font(.callout).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
@@ -145,36 +145,36 @@ struct RunView: View {
                     Button("模型接入") { app.panel = .model }
                     Button("新建任务") { app.prepare() }
                 }
-            } else if run.canContinue || run.state.live {
+            } else if run.canContinue || run.canResume || run.state.live {
                 VStack(spacing: 9) {
                     ZStack(alignment: .topLeading) {
                         TextEditor(text: $run.reply).font(.system(size: 14.5)).lineSpacing(4)
                             .scrollContentBackground(.hidden).frame(height: 44).padding(.horizontal, -4)
-                            .focused($replying).accessibilityLabel("继续提问")
+                            .focused($replying).accessibilityLabel(run.canResume ? "补充说明（选填）" : "继续提问")
                         if run.reply.isEmpty {
-                            Text(run.state.live ? "可以先写下一步，完成后发送…" : "继续提问，或告诉我下一步要做什么…")
+                            Text(run.canResume ? "补充说明（选填），也可以直接继续…" : run.state.live ? "可以先写下一步，完成后发送…" : "继续提问，或告诉我下一步要做什么…")
                                 .font(.system(size: 14)).foregroundStyle(.secondary).allowsHitTesting(false)
                         }
                     }
-                    HStack {
-                        Label(web ? "继续使用当前任务窗口" : "继续当前对话", systemImage: web ? "globe" : "bubble.left.and.bubble.right")
-                            .font(.system(size: 12)).foregroundStyle(.secondary)
-                        Spacer()
-                        if run.reply.utf16.count > 32000 { Text("内容过长").foregroundStyle(.orange) }
-                        Button { app.followUp(run) } label: {
-                            Image(systemName: "arrow.up").font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(Color.onBrand).frame(width: 33, height: 33)
-                        }
-                        .buttonStyle(SoftButton(fill: .brand, radius: 17))
-                        .disabled(!run.canContinue || app.testing || run.reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || run.reply.utf16.count > 32000)
-                        .accessibilityLabel("发送追问").help("发送追问  ⌘↩")
+                    if run.canResume {
+                        HStack {
+                            if run.canReselect && !run.needsSelection {
+                                Button("重新选择标签页") { app.panel = .tabs }
+                                    .buttonStyle(.link).help("切换到你指定的页面，保留原任务和进度")
+                            }
+                            Spacer()
+                            Button { app.resume(run) } label: {
+                                Label("继续任务", systemImage: "play.fill")
+                            }.buttonStyle(CallToAction()).help("继续任务  ⌘↩").accessibilityLabel("继续任务")
+                        }.disabled(app.testing || app.isRunning || run.resumeTask.utf16.count > 32000)
+                    } else {
+                        followUpActions
                     }
                 }
                 .padding(14).background(Color.surface, in: RoundedRectangle(cornerRadius: 17))
                 .overlay(RoundedRectangle(cornerRadius: 17).stroke(replying ? Color.brand.opacity(0.5) : Color.stroke))
                 .shadow(color: .black.opacity(0.045), radius: 9, y: 3)
-                Text(run.state.live ? "完全访问 · 执行中请勿切换目标页面或窗口。" : web ? "保留任务页面即可追问。页面发生变化时会停止操作。" : "会带上最近的对话，重新核对应用状态。")
-                    .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                Text(composerHint).font(.system(size: 11.5)).foregroundStyle(.secondary)
             } else {
                 HStack {
                     Text("再次执行前请先核对目标界面。").font(.callout).foregroundStyle(.secondary)
@@ -183,6 +183,33 @@ struct RunView: View {
                 }
             }
         }.frame(maxWidth: 820).padding(.horizontal, 19).padding(.top, 8).padding(.bottom, 16)
+    }
+
+    private var composerHint: String {
+        if run.canResume {
+            if run.resumeTask.utf16.count > 32000 { return "补充后的任务过长，请缩短说明。" }
+            if run.needsSelection { return "继续时先选择目标标签页，已完成的步骤会保留。" }
+            if run.pending { return "上次操作可能已生效，继续时会先检查当前界面。" }
+            return "保留任务进度，重新核对当前界面后继续。"
+        }
+        if run.state.live { return "完全访问 · 执行中请勿切换目标页面或窗口。" }
+        return web ? "保留任务页面即可追问。页面发生变化时会停止操作。" : "会带上最近的对话，重新核对应用状态。"
+    }
+
+    private var followUpActions: some View {
+        HStack {
+            Label(web ? "继续使用当前任务窗口" : "继续当前对话", systemImage: web ? "globe" : "bubble.left.and.bubble.right")
+                .font(.system(size: 12)).foregroundStyle(.secondary)
+            Spacer()
+            if run.reply.utf16.count > 32000 { Text("内容过长").foregroundStyle(.orange) }
+            Button { app.followUp(run) } label: {
+                Image(systemName: "arrow.up").font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color.onBrand).frame(width: 33, height: 33)
+            }
+            .buttonStyle(SoftButton(fill: .brand, radius: 17))
+            .disabled(!run.canContinue || app.testing || run.reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || run.reply.utf16.count > 32000)
+            .accessibilityLabel("发送追问").help("发送追问  ⌘↩")
+        }
     }
 
     private var inspector: some View {
@@ -224,10 +251,15 @@ struct RunView: View {
     @ViewBuilder private var frameNavigation: some View {
         if let item = shown, let i = run.frames.firstIndex(where: { $0.id == item.id }) {
             HStack(spacing: 4) {
+                if i < run.frames.count - 1 {
+                    Button("最新") { selectedFrame = nil }.buttonStyle(.link).help("回到最新画面")
+                }
                 Button { selectedFrame = run.frames[max(0, i - 1)].id } label: {
                     Image(systemName: "chevron.left").frame(width: 23, height: 24)
                 }.buttonStyle(SoftButton()).disabled(i == 0).accessibilityLabel("上一张截图")
-                Text(item.reviewScreen.map { "历史 · 第 \($0) 屏" } ?? "第 \(item.step) 步").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                let prior = item.step <= run.previousSteps || run.pending || (run.canResume && item.step < run.steps)
+                Text(item.reviewScreen.map { "历史 · 第 \($0) 屏" } ?? (prior ? "上次 · " : "") + "第 \(item.step) 步")
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
                 Button {
                     selectedFrame = i + 1 < run.frames.count - 1 ? run.frames[i + 1].id : nil
                 } label: {
@@ -259,10 +291,12 @@ struct RunView: View {
             if let result = run.answer {
                 Text(markdown(result)).font(.system(size: 15)).lineSpacing(5).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             } else if run.state == .stopped {
-                Text("不会继续操作。停止前完成的操作仍然有效。").font(.body).foregroundStyle(.secondary)
+                Text("已停止操作。可以从当前进度继续。").font(.body).foregroundStyle(.secondary)
             } else if let issue = run.issue {
-                Text(issue).font(.body).textSelection(.enabled).lineSpacing(4)
-                Button("检查运行环境") { app.panel = .environment }.buttonStyle(.link)
+                Text(markdown(issue)).font(.body).textSelection(.enabled).lineSpacing(4)
+                if app.requiredIssue != nil {
+                    Button("检查运行环境") { app.panel = .environment }.buttonStyle(.link)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

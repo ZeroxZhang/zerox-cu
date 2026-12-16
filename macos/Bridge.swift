@@ -4,6 +4,7 @@ struct Recipe: Decodable, Identifiable {
     let id: String
     let mode: String
     let steps: [String]
+    let builtIn: Bool?
 }
 
 struct WebTab: Decodable, Identifiable, Equatable {
@@ -22,12 +23,31 @@ struct WebTab: Decodable, Identifiable, Equatable {
 }
 
 struct WebLease: Decodable {
+    struct MenuStamp: Decodable {
+        let kind, key: String
+        let expires: Int
+        var state: [String: Any] { ["kind": kind, "key": key, "expires": expires] }
+    }
+    struct Hop: Decodable {
+        let target: String
+        let strip: String?
+        let expires: Int
+        var state: [String: Any] {
+            var result: [String: Any] = ["target": target, "expires": expires]
+            result["strip"] = strip
+            return result
+        }
+    }
     let pid, window_id, tab, tabCount: Int
     let bundle, href: String
     var tabs: [WebTab]?
+    var hop: Hop?
+    var menu: MenuStamp?
     var state: [String: Any] {
         var item: [String: Any] = ["pid": pid, "window_id": window_id, "tab": tab, "tabCount": tabCount, "bundle": bundle, "href": href]
         item["tabs"] = tabs?.map(\.state)
+        item["hop"] = hop?.state
+        item["menu"] = menu?.state
         return item
     }
 }
@@ -65,6 +85,8 @@ struct Event: Decodable {
     var pageTitle: String?
     var pageHost: String?
     var tabs: [WebTab]?
+    var pending: Bool?
+    var needsSelection: Bool?
 }
 
 // 窗口消费标准 AG-UI 事件。只有收到 RUN_FINISHED 才把回答标记为已核实。

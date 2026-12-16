@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import { mkdir, readFile, writeFile, readdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 
-const webActions = new Set(['go', 'click', 'hover', 'scroll', 'type']);
-const nativeActions = new Set(['click', 'press_key', 'hotkey', 'type_text', 'scroll', 'set_value', 'double_click', 'run_steps']);
+const webActions = new Set(['go', 'click', 'rightClick', 'hover', 'scroll', 'type']);
+const nativeActions = new Set(['click', 'right_click', 'press_key', 'hotkey', 'type_text', 'scroll', 'set_value', 'double_click', 'run_steps']);
 
 // 只把观察验证过的操作类型抽成模板。输入、页面、图像、窗口标识和模型代码一律不落盘。
 export function deriveRecipe(mode, trace) {
@@ -25,6 +25,12 @@ export function deriveRecipe(mode, trace) {
   }
 }
 
+// 内置操作随引擎提供，首次使用即可调用，不写入用户的模板目录。
+const builtIns = new Map([
+  deriveRecipe('web', ['rightClick', 'read']),
+  deriveRecipe('desktop', ['right_click', 'get_window_state']),
+].map(recipe => [recipe.id, { ...recipe, builtIn: true }]));
+
 export class Recipes {
   items = new Map();
   constructor(directory = join(homedir(), '.local/share/flash-cu/tools')) {
@@ -38,7 +44,7 @@ export class Recipes {
         const { mode, steps } = JSON.parse(await readFile(join(this.directory, file), 'utf8'));
         if (!['web', 'desktop'].includes(mode) || !Array.isArray(steps) || steps.length > 5) continue;
         const valid = deriveRecipe(mode, [...steps, mode === 'web' ? 'read' : 'get_window_state']);
-        if (valid && JSON.stringify(valid.steps) === JSON.stringify(steps)) this.items.set(valid.id, valid);
+        if (valid && !builtIns.has(valid.id) && JSON.stringify(valid.steps) === JSON.stringify(steps)) this.items.set(valid.id, valid);
       } catch { /* 单个损坏的模板不影响其他工具。 */ }
     }
     return this;
@@ -46,7 +52,7 @@ export class Recipes {
 
   async learn(mode, trace) {
     const recipe = deriveRecipe(mode, trace);
-    if (!recipe || this.items.has(recipe.id) || this.items.size >= 80) return;
+    if (!recipe || builtIns.has(recipe.id) || this.items.has(recipe.id) || this.items.size >= 80) return;
     const file = createHash('sha256').update(recipe.id).digest('hex').slice(0, 20) + '.json';
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     try {
@@ -59,22 +65,25 @@ export class Recipes {
   }
 
   list(mode) {
-    return [...this.items.values()].filter(x => !mode || x.mode === mode);
+    return [...this.items.values(), ...builtIns.values()].filter(x => !mode || x.mode === mode);
   }
 
   async use(mode, id, args, act) {
-    const recipe = this.items.get(id);
+    const recipe = builtIns.get(id) ?? this.items.get(id);
     if (!recipe || recipe.mode !== mode) throw new Error('找不到当前模式的模板 ' + id);
     const { inputs, target = {}, read = {} } = args || {};
     if (!Array.isArray(inputs) || inputs.length !== recipe.steps.length) {
       throw new Error('inputs 需要按顺序传入每步参数，重复步骤可传数组。步骤为 ' + recipe.steps.join(' → '));
     }
     if (mode === 'desktop' && (!target.pid || !target.window_id)) throw new Error('缺少当前窗口 target={pid,window_id}。');
+    let result;
     for (const [i, step] of recipe.steps.entries()) {
       const list = Array.isArray(inputs[i]) ? inputs[i] : [inputs[i]];
       if (!list.length || list.length > 64) throw new Error('每步可重复 1 到 64 次。');
-      for (const arg of list) await act(step, mode === 'web' ? arg : { ...arg, ...target });
+      if (['rightClick', 'right_click'].includes(step) && list.length !== 1) throw new Error('右键后请先核对菜单，不能批量重复。');
+      for (const arg of list) result = await act(step, mode === 'web' ? arg : { ...arg, ...target });
     }
+    if (recipe.steps.at(-1) === 'rightClick' && !Object.keys(read).length) return result;
     return mode === 'web' ? act('read', read) : act('get_window_state', { ...read, ...target });
   }
 }

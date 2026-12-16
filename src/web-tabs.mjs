@@ -2,6 +2,10 @@ import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { httpUrl } from './web-start.mjs';
 
+export class TransitionError extends Error {}
+export class PageChangedError extends TransitionError {}
+class LockedError extends Error {}
+
 export const mainWindows = (rows, pid) => (rows || []).filter(w => w.pid === pid && w.layer === 0 && w.window_id != null &&
   w.kind !== 'window_sharing_indicator' && w.bounds?.width > 180 && w.bounds?.height > 120);
 export const browserControls = state => {
@@ -14,31 +18,45 @@ export const browserControls = state => {
     return true;
   });
 };
-export const tabsOf = state => browserControls(state).filter(x => x.subrole === 'AXTabButton' || x.role === 'AXTab');
-export const selectedTab = state => Math.max(0, tabsOf(state).findIndex(x => x.selected || x.value === '1'));
+// Chrome 的翻译弹窗和网页上方的其他浮层也有原生 AXTabButton，且父节点可能直接是窗口。
+// 只接受位于网页视口外的标签栏（包括侧边栏）。不依赖弹窗语言或工具栏的固定高度。
+export function tabsOf(state) {
+  const area = pageOf(state)?.frame;
+  return browserControls(state).filter(x => {
+    if (x.subrole !== 'AXTabButton' && x.role !== 'AXTab') return false;
+    const f = x.frame;
+    if (!f || !area) return true;
+    const cx = f.x + f.w / 2, cy = f.y + f.h / 2;
+    return cx < area.x || cx >= area.x + area.w || cy < area.y || cy >= area.y + area.h;
+  });
+}
+export function selectedTab(state, tabs = tabsOf(state)) {
+  if (!tabs.length) return 0;
+  const active = tabs.filter(t => t.selected || t.value === '1');
+  return active.length === 1 ? tabs.indexOf(active[0]) : -1;
+}
 export const pageOf = state => {
   const roots = state.elements.filter(x => x.role === 'AXWebArea' && /^https?:\/\//i.test(x.url) && x.frame?.w > 40 && x.frame?.h > 40);
   if (!roots.length) return;
   const depth = Math.min(...roots.map(y => y.depth ?? 0));
   const top = roots.filter(x => (x.depth ?? 0) === depth);
-  if (top.length !== 1) throw new Error('窗口中有多个网页区域，无法唯一确定任务页面。');
+  if (top.length !== 1) throw new TransitionError('窗口中有多个网页区域，无法唯一确定任务页面。');
   return top[0];
 };
 export const label = x => String(x.label || x.title || x.description || (x.role === 'AXStaticText' ? x.value : '') || '').replace(/\s+/g, ' ').trim();
 
 // Chrome 会把不断变化的内存用量附在标签名后。后台标签通常只有标题，没有网址。
-const tabTitle = x => label(x).replace(/\s+[-–—]\s+(?:内存用量|記憶體用量|memory usage)\s*[-–—:：]\s*[\d.,]+\s*[KMG]B$/i, '');
-const digest = value => createHash('sha256').update(value).digest('hex');
+export const tabTitle = x => label(x).replace(/\s+[-–—]\s+(?:内存用量|記憶體用量|memory usage)\s*[-–—:：]\s*[\d.,]+\s*[KMG]B$/i, '');
+export const digest = value => createHash('sha256').update(value).digest('hex');
 const changed = '所选标签页已关闭、切换或无法唯一确认。请重新选择已打开的标签页。';
 
 // 选取阶段只把标题、站点和用于复核的摘要交给本机界面，不返回正文、完整网址或控件令牌。
 export function windowTabs(state, bundle) {
   const tabs = tabsOf(state);
-  const active = tabs.filter(t => t.selected || t.value === '1');
-  if (tabs.length && active.length !== 1) return [];
+  const current = selectedTab(state, tabs);
+  if (current < 0) return [];
   const root = pageOf(state);
   if (!tabs.length && !root) return [];
-  const current = tabs.length ? tabs.indexOf(active[0]) : 0;
   const titles = tabs.length ? tabs.map(tabTitle) : [label(root)];
   const counts = new Map();
   for (const title of titles) counts.set(title, (counts.get(title) ?? 0) + 1);
@@ -59,9 +77,11 @@ export function windowTabs(state, bundle) {
 }
 
 // 查询只按命中项计数，防止控件很多的网页挤掉树末尾的原生标签栏。
-export async function readTabStrip(w, call) {
+export async function readTabStrip(w, call, includeMenus = false) {
   const state = await call('get_window_state', { ...w, tree_format: 'elements', include_screenshot: false,
-    query: 'AXRadioButton|AXTab|AXWebArea', max_depth: 8, max_elements: 2000, timeout_ms: 2500 });
+    query: 'AXRadioButton|AXTab|AXWebArea' + (includeMenus ? '|AXWindow|AXMenu' : ''),
+    max_depth: includeMenus ? 22 : 8, max_elements: 2000, timeout_ms: 2500 });
+  if (/^screen_locked\b/.test(state.degraded_reason)) throw new LockedError('Mac 已锁屏，请解锁后刷新标签页。');
   if (state.pid !== w.pid || state.window_id !== w.window_id || !Array.isArray(state.elements) || state.truncated) {
     throw new Error(changed);
   }
@@ -82,8 +102,9 @@ export async function listOpenTabs(browser, call, signal) {
     try {
       const state = await readTabStrip({ pid, window_id }, call);
       result.push(...windowTabs(state, browser.bundle).sort((a, b) => Number(b.active) - Number(a.active)));
-    } catch {
+    } catch (error) {
       signal?.throwIfAborted();
+      if (error instanceof LockedError) throw error;
       failed = true;
     }
   }
@@ -109,7 +130,7 @@ export async function selectExisting(pick, read, click, signal) {
   const item = windowTabs(before, pick.bundle).find(t => t.tab === pick.tab);
   if (!item || item.windowKey !== pick.windowKey || item.tabCount !== pick.tabCount ||
       item.active !== pick.active || (item.pageKey && pick.pageKey && item.pageKey !== pick.pageKey) ||
-      (!item.active && item.title !== pick.title)) throw new Error(changed);
+      (!item.active && item.title !== pick.title)) throw new PageChangedError(changed);
   if (item.active) return pageOf(before).url;
   await click(tabsOf(before)[pick.tab].element_token);
   for (let i = 0; i < 9; i++) {
@@ -121,5 +142,5 @@ export async function selectExisting(pick, read, click, signal) {
     if (pick.pageKey ? now.pageKey === pick.pageKey :
         now.title === pick.title && (label(root) === pick.title || root.url === pick.title)) return root.url;
   }
-  throw new Error(changed);
+  throw new PageChangedError(changed);
 }

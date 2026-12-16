@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { fauxAssistantMessage, fauxToolCall, createFauxCore } from '@earendil-works/pi-ai/providers/faux';
 import { CodeMode } from '../src/codemode.mjs';
 import { runTask } from '../src/agent.mjs';
-import { listOpenTabs, windowTabs } from '../src/web-tabs.mjs';
+import { listOpenTabs, windowTabs, selectedTab, tabsOf } from '../src/web-tabs.mjs';
 import { dispatch, requestOptions } from '../bin/gui.mjs';
 import { readThread } from '../src/ag-ui.mjs';
 import { instructions } from '../src/prompt.mjs';
@@ -13,7 +13,7 @@ const pid = browser.pids[0];
 const win = window_id => ({ pid, window_id, bounds: { width: 800, height: 600 }, layer: 0, z_index: window_id });
 const frame = { x: 0, y: 90, w: 800, h: 500 };
 
-function fixture(edit = () => {}) {
+function fixture(edit = () => {}, click = () => {}) {
   const calls = [], events = [];
   const windows = [win(3), win(7)];
   const pages = {
@@ -24,7 +24,7 @@ function fixture(edit = () => {}) {
   function state(window_id) {
     const { names, active, address } = pages[window_id];
     const title = names[active];
-    const url = address ?? 'https://example.org/' + window_id + '/' + active + '?value=test-secret';
+    const url = pages[window_id].urls?.[active] ?? address ?? 'https://example.org/' + window_id + '/' + active + '?value=test-secret';
     return { pid, window_id, window_bounds: { x: 0, y: 0, width: 800, height: 600 },
       screenshot_width: 800, screenshot_height: 600,
       elements: [
@@ -53,6 +53,7 @@ function fixture(edit = () => {}) {
       assert.equal(generation, id);
       assert.equal(args.delivery_mode, 'background');
       if (index < 90) pages[args.window_id].active = index;
+      else click(pages[args.window_id], args);
       return { status: 'ok' };
     }
     assert.fail('不能启动浏览器、输入网址或发送快捷键 ' + name);
@@ -62,12 +63,34 @@ function fixture(edit = () => {}) {
     call: async (name, args) => ({ structuredContent: await call(name, args), content: args.include_screenshot ?
       [{ type: 'image', mimeType: 'image/png', data: '未裁剪的整窗截图' }] : [] }),
   };
-  const start = (picks, resume, target = browser) => new CodeMode({
+  const start = (picks, resume, target = browser, options = {}) => new CodeMode({
     driver, fast: true, mode: 'web', task: '对比已打开的标签页', resume, emit: e => events.push(e),
     webOptions: { picks, resolve: async () => target, crop: async () => ({ type: 'image', mimeType: 'image/jpeg', data: '裁剪图' }) },
+    ...options,
   });
   return { calls, call, events, windows, pages, state, start, list: () => listOpenTabs(browser, call) };
 }
+
+test('翻译浮层不是浏览器标签，原生侧边栏可用，真正的双选和无选中项不猜测', async () => {
+  const f = fixture();
+  const state = f.state(3);
+  const root = state.elements.find(x => x.role === 'AXWebArea');
+  root.frame = { ...frame, x: 140 };
+  state.elements[0].frame = { x: 10, y: 140, w: 110, h: 30 };
+  state.elements.push(...['英语', '中文（简体）'].map((title, i) => ({
+    role: 'AXRadioButton', subrole: 'AXTabButton', title, selected: !i, frame: { x: 450 + i * 110, y: 90, w: 102, h: 32 },
+  })));
+  assert.equal(tabsOf(state).length, 2);
+  assert.equal(selectedTab(state), 0);
+  assert.deepEqual(windowTabs(state, browser.bundle).map(t => t.title), ['文档', '其他标签']);
+  for (const selected of [true, false]) {
+    state.elements[0].selected = state.elements[1].selected = selected;
+    assert.equal(selectedTab(state), -1);
+    assert.deepEqual(windowTabs(state, browser.bundle), []);
+  }
+  const locked = fixture(state => { state.degraded_reason = 'screen_locked: no accessibility tree'; });
+  await assert.rejects(locked.list(), /解锁/);
+});
 
 async function execute(rt, script) {
   const result = await rt.execute(script);
@@ -162,19 +185,25 @@ test('模型能逐页核对选择的内容，对话里没有其他标签、整�
 test('选中的是当前页时只读，用户切走后拒绝输入、读取和跨标签回退', async () => {
   const f = fixture();
   const current = (await f.list())[3];
-  const rt = f.start([current]);
-  const page = await execute(rt, 'return await web.open()');
-  assert.equal(page.title, '文档');
-  assert.ok(!f.calls.some(c => c.name === 'click'));
-  f.pages[3].active = 1;
-  for (const script of ['return web.read({shot:true})', 'return web.click("' + page.actions.at(-1).split(' ')[0] + '")',
-    'return web.selectTab("tab-2")']) {
-    const result = await rt.execute(script);
+  for (const action of ['read', 'click', 'rightClick', 'selectTab']) {
+    f.pages[3].active = 0;
+    const points = [];
+    const rt = f.start([current], undefined, browser, { checkpoint: point => points.push(point) });
+    const page = await execute(rt, 'return await web.open()');
+    assert.equal(page.title, '文档');
+    f.pages[3].active = 1;
+    const scripts = { read: 'return web.read({shot:true})', click: 'return web.click("' + page.actions.at(-1).split(' ')[0] + '")',
+      rightClick: 'return web.rightClick("' + page.actions.at(-1).split(' ')[0] + '")',
+      selectTab: 'return web.selectTab("tab-2")' };
+    const result = await rt.execute(scripts[action]);
     assert.equal(result.isError, true);
     assert.equal(result.content.length, 1);
     assert.doesNotMatch(JSON.stringify(result), /其他标签|未裁剪/);
+    assert.equal(points.at(-1).needsSelection, true);
+    await assert.rejects(rt.execute('return web.tabs()'), /重新选择/);
+    rt.close();
   }
-  assert.ok(!f.calls.some(c => c.name === 'click'));
+  assert.ok(!f.calls.some(c => c.name.endsWith('click')));
 });
 
 test('长页面截断标签栏时单独复核，更新后重新读，点击使用最新的页面控件', async () => {
@@ -236,4 +265,154 @@ test('重名、重排、关闭、地址变化和浏览器更换时不误点，�
   const f = fixture();
   f.pages[7].names = ['同名', '同名', '同名'];
   assert.deepEqual(windowTabs(f.state(7), browser.bundle).map(t => t.tab), [0]);
+});
+
+const search = 'https://search.example.org/results', repo = 'https://code.example.org/project';
+function navigationFixture({ url = repo, inserted = true, transition, change } = {}) {
+  let clicked = false, reads = 0;
+  const f = fixture((state, args) => {
+    const link = state.elements.find(x => x.role === 'AXButton');
+    Object.assign(link, { role: 'AXLink', label: '仓库', url });
+    if (clicked) transition?.(state, ++reads, args);
+    else change?.(state, args);
+  }, page => {
+    clicked = true;
+    if (inserted) {
+      page.names.splice(1, 0, '仓库');
+      page.urls.splice(1, 0, repo);
+      page.active = 1;
+    } else {
+      page.names[0] = '仓库';
+      page.urls[0] = repo;
+    }
+  });
+  f.pages[7] = { names: ['搜索', '产品乙', '不相关标签'], urls: [search, 'https://shop.example.org/', 'https://personal.example.org/'], active: 0 };
+  return f;
+}
+
+test('搜索跳转后先列标签也会等待落地，忽略旧树和翻译弹窗，保留已选同级标签及新增页的编号', async () => {
+  const f = navigationFixture({ url: 'https://search.example.org/out', transition(state, n) {
+    const root = state.elements.find(x => x.role === 'AXWebArea');
+    if (n === 1) {
+      state.elements[1].label = 'search.example.org/out';
+      root.url = search;
+      root.label = '过渡旧页';
+    }
+    if (n === 2) root.url = 'about:blank';
+    if (n === 3) state.elements[0].selected = true;
+    state.elements.push({ role: 'AXTab', title: '翻译', selected: true, frame: { x: 560, y: 90, w: 44, h: 30 } });
+  } });
+  const checkpoints = [];
+  const rt = f.start((await f.list()).slice(0, 2), undefined, browser, { checkpoint: data => checkpoints.push(data) });
+  const page = await execute(rt, 'return await web.open()');
+  const list = await execute(rt, 'await web.click("' + page.actions[0].split(' ')[0] + '");return await web.tabs()');
+  assert.deepEqual(list.map(t => t.title), ['搜索', '产品乙', '仓库']);
+  assert.equal(list[2].active, true);
+  assert.equal(rt.browser.target.tab_id, 'tab-3');
+  assert.equal(rt.webWindow.lease.href, repo);
+  assert.deepEqual(rt.webWindow.lease.tabs.map(t => t.tab), [0, 2, 1]);
+  assert.deepEqual(checkpoints.filter(c => c.preview).map(c => c.lease.href), [search, repo]);
+  assert.doesNotMatch(JSON.stringify(checkpoints), /过渡旧页|翻译|不相关标签|personal\.example|未裁剪/);
+  assert.equal(f.calls.filter(c => c.name === 'click').length, 1);
+  assert.equal((await execute(rt, 'return web.selectTab("tab-2")')).title, '产品乙');
+  assert.equal((await execute(rt, 'return web.selectTab("tab-1")')).title, '搜索');
+  assert.equal((await execute(rt, 'return web.selectTab("tab-3")')).title, '仓库');
+  rt.close();
+});
+
+test('脚本只点击时自动回读最终网址，筛选后的旧页不会当成落地页，不重复点击', async () => {
+  const f = navigationFixture({ inserted: false, url: 'https://search.example.org/out', transition(state, n) {
+    if (n <= 3) Object.assign(state.elements.find(x => x.role === 'AXWebArea'), { url: search, label: '旧页' });
+  } });
+  const rt = f.start([(await f.list())[0]]);
+  await execute(rt, 'return web.open()');
+  const result = await rt.execute('const p=await web.read({query:"仓库"});return web.click(p.actions[0].split(" ")[0])');
+  assert.equal(result.isError, false, result.content[0].text);
+  assert.match(result.content[0].text, /code\.example\.org\/project/);
+  assert.doesNotMatch(result.content[0].text, /旧页/);
+  assert.equal(result.content[1].data, '裁剪图');
+  assert.equal(rt.webWindow.lease.href, repo);
+  assert.equal(f.events.at(-1).pageHost, 'code.example.org');
+  assert.equal(f.calls.filter(c => c.name === 'click').length, 1);
+  assert.equal(rt.pendingVerification, false);
+  rt.close();
+});
+
+test('点击后在回读前中断，继续只接入原链接目标，不重放，后续多次继续仍能核对', async () => {
+  for (const inserted of [false, true]) {
+    const f = navigationFixture({ inserted });
+    const points = [];
+    const ctrl = new AbortController();
+    const first = f.start([(await f.list())[0]], undefined, browser, {
+      checkpoint: data => { points.push(data); if (data.lease?.hop) ctrl.abort(new Error('停止任务')); },
+    });
+    const page = await execute(first, 'return web.open()');
+    const ref = page.actions[0].split(' ')[0];
+    await assert.rejects(first.execute('return web.click("' + ref + '")', ctrl.signal), /停止任务|aborted/);
+    first.close();
+    const lease = points.at(-1).lease;
+    assert.ok(lease.hop && points.at(-1).pending);
+    assert.doesNotMatch(JSON.stringify(lease.hop), /code\.example|不相关标签/);
+    const recovery = { plan: ['核对发布版本'], steps: 2, pending: true, recent: ['点击'], issue: '用户停止', progress: '' };
+    const next = f.start(undefined, lease, browser, { recovery });
+    const current = await execute(next, 'return web.open()');
+    assert.equal(current.url, repo);
+    assert.equal(next.webWindow.lease.hop, undefined);
+    const again = f.start(undefined, next.webWindow.lease, browser, { recovery });
+    assert.equal((await execute(again, 'return web.open()')).url, repo);
+    for (const invalid of [{ ...lease.hop, expires: 1 }, { ...lease.hop, target: 'a'.repeat(64) }]) {
+      const reject = f.start(undefined, { ...lease, hop: invalid }, browser, { recovery });
+      const result = await reject.execute('return web.open()');
+      assert.equal(result.isError, true);
+      assert.equal(result.content.length, 1);
+      assert.doesNotMatch(result.content[0].text, /code\.example|正文|未裁剪/);
+      reject.close();
+    }
+    assert.equal(f.calls.filter(c => c.name === 'click').length, 1);
+    next.close();
+    again.close();
+  }
+});
+
+test('异步渲染改变元素序号时重定位唯一的同名同址链接，同名多个或改址时不猜测', async () => {
+  for (const shift of ['unique', 'duplicate', 'replaced']) {
+    let shifted = false;
+    const f = navigationFixture({ change(state) {
+      if (!shifted) return;
+      const link = state.elements.find(t => t.role === 'AXLink');
+      link.element_index = 92;
+      link.element_token = link.element_token.replace(':91', ':92');
+      if (shift === 'duplicate') state.elements.push({ ...link, element_index: 93 });
+      if (shift === 'replaced') link.url = 'https://different.example.org/';
+    } });
+    const rt = f.start([(await f.list())[0]]);
+    const page = await execute(rt, 'return web.open()');
+    shifted = true;
+    const result = await rt.execute('return web.click("' + page.actions[0].split(' ')[0] + '")');
+    const clicks = f.calls.filter(c => c.name === 'click');
+    assert.equal(result.isError, shift !== 'unique');
+    assert.deepEqual(clicks.map(c => c.element_token.split(':')[1]), shift === 'unique' ? ['92'] : []);
+    rt.close();
+  }
+});
+
+test('点击打开独立窗口时只接入唯一的同进程目标窗口，原有窗口不读取正文或截图', async () => {
+  const f = fixture(state => {
+    Object.assign(state.elements.find(x => x.role === 'AXButton'), { role: 'AXLink', label: '仓库', url: repo });
+  }, () => {
+    f.windows.push(win(10));
+    f.pages[10] = { names: ['仓库'], active: 0, address: repo };
+  });
+  const rt = f.start([(await f.list())[3]]);
+  f.calls.length = 0;
+  const page = await execute(rt, 'return web.open()');
+  const dest = await execute(rt, 'await web.click("' + page.actions[0].split(' ')[0] + '");return web.read()');
+  assert.equal(dest.url, repo);
+  assert.equal(rt.webWindow.lease.window_id, 10);
+  assert.equal(rt.webWindow.lease.tabs.length, 2);
+  assert.deepEqual((await execute(rt, 'return web.tabs()')).map(t => t.title), ['文档', '仓库']);
+  assert.equal((await execute(rt, 'return web.selectTab("tab-1")')).title, '文档');
+  assert.ok(!f.calls.some(c => c.window_id === 7));
+  assert.equal(f.calls.filter(c => c.name === 'click').length, 1);
+  rt.close();
 });

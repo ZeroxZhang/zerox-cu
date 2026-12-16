@@ -32,7 +32,7 @@ function surface({ pages = ['第一页', '第二页', '书签 · 春日'], befor
     close() { this.closed = true; },
   };
   const driver = {
-    catalog: new Map(['get_window_state','click','drag','scroll','launch_app','list_windows'].map(name => [name, { name }])),
+    catalog: new Map(['get_window_state','click','right_click','drag','scroll','launch_app','list_windows'].map(name => [name, { name }])),
     async call(name, args) {
       calls.push({ name, ...args });
       if (name === 'launch_app') {
@@ -70,6 +70,25 @@ test('极速模式可从界面和命令行使用，工具入口仍只有 run_scr
   for (const guarded of [surface({ canSee: false }), surface({ url: 'https://example.org' })]) {
     assert.equal((await guarded.rt.execute('return typeof screen')).content[0].text, 'undefined');
   }
+});
+
+test('截图右键按当前窗口坐标送达且自动回读，防重不会拦截随后的左键', async () => {
+  const { rt, calls } = surface();
+  await script(rt, bind);
+  assert.equal((await rt.execute('return screen.rightClick(320,1)')).isError, true);
+  assert.equal((await rt.execute('return screen.rightClick({x:1,y:1,foreground:true})')).isError, true);
+  const r = await script(rt, 'screen.rightClick(30,40)');
+  assert.equal(result(r).button, 'right');
+  assert.equal(r.details.calls.at(-1), 'get_window_state');
+  assert.ok(!rt.pendingVerification);
+  const repeat = result(await script(rt, 'screen.tap({x:30,y:40,button:"right"})'));
+  assert.match(repeat.stop, /重复点击/);
+  assert.deepEqual(calls.filter(x => x.name.endsWith('click')), [
+    { name: 'right_click', ...w, x: 30, y: 40, post_action_wait: 'none', delivery_mode: 'background' },
+  ]);
+  await script(rt, 'screen.tap(30,40)');
+  assert.equal(calls.filter(x => x.name === 'click').length, 1);
+  rt.close();
 });
 
 test('镜像按 bundle id 启动，连续识别只回传最后一张，点击前重新匹配，点击后返回新增文字', async () => {

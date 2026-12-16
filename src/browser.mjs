@@ -8,7 +8,9 @@ export function pageSummary(state) {
     [x.ref, x.role, x.name || x.value || '', x.visibility === 'in_viewport' ? '' : x.visibility].join(' ').trim());
   const words = content_refs.filter(x => x.name && !['generic', 'rootwebarea'].includes(x.role)).map(x => x.name);
   return {
-    ...state.page, actions, text: words.filter((s, i) => s !== words[i - 1]).join('\n') || state.outline || '',
+    ...state.page, ...(state.contextMenu && { contextMenu: state.contextMenu }),
+    ...(state.notice && { notice: state.notice }),
+    actions, text: words.filter((s, i) => s !== words[i - 1]).join('\n') || state.outline || '',
     ...(snapshot.continuation && { continuation: snapshot.continuation }),
     ...(screenshot && { image: { width: screenshot.width, height: screenshot.height } }),
   };
@@ -17,8 +19,20 @@ export function pageSummary(state) {
 // 过滤不停变化的快照编号，关注导航控件和视口文字本身。
 function viewKey(state) {
   const top = (state.refs || []).filter(x => x.visibility === 'in_viewport').slice(0, 18);
-  return JSON.stringify([state.page?.url, state.page?.title, top.map(x => [x.role, x.name]),
+  return JSON.stringify([state.page?.url, state.page?.title, state.page?.inspectorOpen,
+    state.contextMenu?.kind, state.contextMenu?.items.map(x => x.name), top.map(x => [x.role, x.name]),
     (state.content_refs || []).filter(x => x.name).slice(0, 10).map(x => x.name)]);
+}
+
+// 在记录步骤之前识别按键，避免右键被当作左键执行或保存。
+export function clickMethod(name, arg) {
+  if (name !== 'click' && name !== 'rightClick') return name;
+  if (arg?.foreground || arg?.foreground_fallback || arg?.locked_input ||
+      (arg?.delivery_mode != null && arg.delivery_mode !== 'background')) throw new Error('仅允许后台点击。');
+  const button = arg?.button ?? (name === 'rightClick' ? 'right' : 'left');
+  if (button === 'right') return 'rightClick';
+  if (name === 'click' && button === 'left') return 'click';
+  throw new Error('鼠标按键无效或冲突，右键请用 rightClick。');
 }
 
 export function toCSS(meta, { x, y }) {
@@ -70,18 +84,19 @@ export class Browser {
   }
 
   async read(options, call, signal) {
-    const { shot = false, query, continuation, scope_ref } = options || {};
+    const { query, continuation, scope_ref } = options || {};
+    const transition = this.transition;
+    const shot = !!(options?.shot || transition);
     const opts = {
       ...this.target, snapshot_format: 'semantic_v2', include_screenshot: Boolean(shot),
       ...(query && { query }), ...(continuation && { continuation }), ...(scope_ref && { scope_ref }),
       ...(shot && { max_image_dimension: 1440, screenshot_format: 'jpeg', screenshot_quality: 86 }),
     };
-    const transition = this.transition;
     const full = !query && !continuation && !scope_ref;
     let prior;
     for (let n = 0; ; n++) {
       // 首次确认导航和空白页轮询只读 AX，画面稳定时再截取并裁剪网页。
-      const probe = this.fast && full && transition && shot && n === 0;
+      const probe = transition && n === 0;
       const state = await call('get_browser_state', probe ? { ...opts, include_screenshot: false } : opts);
       const key = viewKey(state);
       const empty = !state.page?.url || state.page.url === 'about:blank' || (!state.refs?.length &&
@@ -89,7 +104,10 @@ export class Browser {
       const unchanged = transition && transition.previous === key;
       // 地区提示、字体和异步入口可能在首屏完成后挪动点击坐标。
       // 发生导航后等待连续两次读取稳定，只重读页面，不重发导航或点击。
-      if (full && n < 5 && (empty || (transition && (prior !== key || (unchanged && n < 3))))) {
+      if (n < 5 && ((full && empty && !state.contextMenu) || (state.missingFrame && n < 2) ||
+          (transition?.type === 'rightClick' && !state.contextMenu && n < 3) ||
+          (transition?.type === 'inspect' && !state.page?.inspectorOpen) ||
+          (transition && (prior !== key || (unchanged && n < 3))))) {
         prior = key;
         const pause = this.fast && !unchanged ? [110, 185, 310, 495, 800][n] : 380;
         await delay(pause, undefined, { signal });
@@ -98,20 +116,24 @@ export class Browser {
       this.shot = state.screenshot;
       this.location = state.page?.url;
       this.key = key;
-      this.links = new Set((state.refs || []).filter(x => x.role === 'link').map(x => x.ref));
       this.transition = null;
       const summary = pageSummary(state);
-      if (full && unchanged) summary.notice = '未观测到导航或首屏变化，先检查是否打开了新标签或出现弹窗，避免重复操作。';
+      if (state.contextMenu?.kind === 'browser' && !state.contextMenu.items.length) summary.notice = '已打开浏览器菜单，当前没有可用选项。可用 web.dismissMenu() 关闭菜单。';
+      else if (transition?.type === 'rightClick' && !state.contextMenu) summary.notice ??= '右键已发送，暂未识别到菜单。请核对画面和页面内容，不要直接重复点击。';
+      else if (transition?.type === 'inspect' && !state.page?.inspectorOpen) summary.notice = '已选择检查，尚未确认开发者工具打开。';
+      else if ((full && unchanged) || state.waiting) summary.notice ??= '未观测到导航或首屏变化，先检查是否打开了新标签或出现弹窗，避免重复操作。';
       return summary;
     }
   }
 
   async invoke(name, arg, call, signal) {
+    name = clickMethod(name, arg);
     if (name === 'open') return this.open(call, signal, arg);
     if (!this.started) throw new Error('请先 return await web.open()。');
     if (name === 'tabs') return this.bind(call, signal);
     if (name === 'selectTab') {
       await this.bind(call, signal, arg);
+      this.transition = { type: name };
       return this.read({ shot: true }, call, signal);
     }
     if (name === 'read') return this.read(arg, call, signal);
@@ -120,10 +142,15 @@ export class Browser {
     if (name === 'go') {
       const url = httpUrl(arg, this.location || this.url);
       result = await call('browser_navigate', { ...target, url });
-    } else if (name === 'click') {
-      if (arg?.foreground || (arg?.delivery_mode && arg.delivery_mode !== 'background')) throw new Error('网页任务仅允许后台点击。');
+    } else if (name === 'click' || name === 'rightClick') {
+      if (arg?.ref != null && (typeof arg.ref !== 'string' || !arg.ref || arg.x != null || arg.y != null)) {
+        throw new Error('请提供一个网页引用或一对截图坐标，不能混用。');
+      }
       const pos = typeof arg === 'string' ? { ref: arg } : arg?.ref ? { ref: arg.ref } : toCSS(this.shot, arg || {});
-      result = await call('browser_click', { ...target, ...pos, delivery_mode: 'background' });
+      result = await call(name === 'rightClick' ? 'browser_right_click' : 'browser_click',
+        { ...target, ...pos, delivery_mode: 'background' });
+    } else if (name === 'dismissMenu') {
+      result = await call('browser_dismiss_menu', target);
     } else if (name === 'type') {
       result = await call('browser_type', { ...target, ref: arg.ref, text: arg.text, replace: arg.replace !== false });
     } else if (name === 'scroll') {
@@ -133,12 +160,14 @@ export class Browser {
     } else {
       throw new Error('未知网页操作。');
     }
-    const wantsNavigation = name === 'go' || (name === 'type' && arg?.text?.endsWith('\n')) ||
-      (name === 'click' && (arg?.x != null || this.links?.has(arg?.ref || arg)));
-    this.transition = wantsNavigation ? { type: name, previous: this.key } : null;
+    const wantsNavigation = name === 'go' || name === 'click' || (name === 'type' && arg?.text?.endsWith('\n'));
+    const menu = name === 'rightClick' || name === 'dismissMenu';
+    this.transition = menu ? { type: name } : result.status === 'inspect' ? { type: 'inspect' } :
+      wantsNavigation ? { type: name, previous: this.key } : null;
     this.shot = null;
     const pause = this.fast ? (wantsNavigation ? 90 : 65) : (wantsNavigation ? 460 : 230);
     await delay(pause, undefined, { signal });
+    if (menu) return this.read({ shot: true }, call, signal);
     return { status: result.status, url: result.url, effect: result.effect, dialog: result.dialog };
   }
 }

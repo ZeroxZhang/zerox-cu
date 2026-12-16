@@ -2,8 +2,9 @@ import { CodemodeSandbox } from '@earendil-works/pi-codemode';
 import { setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { isRead, ActionQueue, retryRead } from './queue.mjs';
-import { Browser, waitWindow } from './browser.mjs';
+import { Browser, clickMethod, waitWindow } from './browser.mjs';
 import { WebWindow } from './window-web.mjs';
+import { PageChangedError } from './web-tabs.mjs';
 import { defaultBrowser, browserLaunch } from './system.mjs';
 import { Screen, screenMethods } from './screen.mjs';
 import { clean } from './model.mjs';
@@ -14,7 +15,7 @@ const native = [
   'scroll', 'move_cursor', 'drag', 'press_key', 'hotkey', 'type_text', 'set_value', 'invoke_menu',
   'run_steps', 'verify_state', 'zoom', 'get_screen_size', 'get_guide',
 ];
-const web = ['open', 'go', 'read', 'click', 'scroll', 'type', 'hover', 'tabs', 'selectTab'];
+const web = ['open', 'go', 'read', 'click', 'rightClick', 'dismissMenu', 'scroll', 'type', 'hover', 'tabs', 'selectTab'];
 const observation = new Set(['get_window_state', 'verify_state', 'get_browser_state', 'zoom']);
 const clip = (s, limit) => s.length > limit ? s.slice(0, limit) + '\n[已截断，用 query 或在脚本内筛选]' : s;
 const encode = value => typeof value === 'string' ? value : JSON.stringify(value);
@@ -77,12 +78,12 @@ export class CodeMode {
   recent = [];
   traces = [];
   constructor({ driver, url, resume, mode = url || resume ? 'web' : 'desktop', task, canSee = true, recipes,
-    log = () => {}, verbose = false, emit, webOptions = {}, fast = false, vision, inputCheck }) {
+    log = () => {}, verbose = false, emit, checkpoint, recovery, webOptions = {}, fast = false, vision, inputCheck }) {
     this.driver = driver;
     this.inputCheck = inputCheck;
     this.mode = mode;
     if (mode === 'web') {
-      this.webWindow = new WebWindow({ canSee, fast, emit, resume, ...webOptions });
+      this.webWindow = new WebWindow({ canSee, fast, emit, resume, checkpoint, recovery, ...webOptions });
       this.browser = new Browser(resume?.href ?? url, fast, task, !!this.webWindow.picks);
     } else if (mode === 'desktop') {
       if (canSee) this.screen = new Screen(vision);
@@ -96,6 +97,9 @@ export class CodeMode {
     this.log = log;
     this.verbose = verbose;
     this.emit = emit;
+    this.checkpoint = checkpoint;
+    this.recovery = recovery;
+    this.plan = recovery?.plan ?? [];
   }
 
   close() { this.screen?.close(); this.inputCheck?.close(); }
@@ -104,6 +108,8 @@ export class CodeMode {
     return {
       name: 'run_script', label: 'PTC CodeMode', executionMode: 'sequential',
       description: '唯一操作入口。Pi CodeMode async JS 函数体，await 调用并 return 证据，截图自动附上。' +
+        (this.browser ? '网页右键用 return await web.rightClick(ref) 或 web.rightClick({x,y})，回读 contextMenu。' :
+          '窗口右键用 await cua("right_click",{...w,element_token})，再回读窗口。') +
         (this.compare ? '列表比较一次 return await screen.scan({pages:屏数})，未绑定窗口则同时填 pid、window_id。' :
           this.visualPlan === 'find' ? '在列表中查找用 return await screen.scan({pid,window_id,find:"完整名称"})。用户要求打开条目时一并加 open:true。' : ''),
       parameters: {
@@ -114,12 +120,13 @@ export class CodeMode {
     };
   }
 
-  async execute(script, signal) {
+  async execute(script, signal = new AbortController().signal) {
     signal?.throwIfAborted();
     if (this.blocked) throw new Error(this.blocked);
     const number = ++this.stats.scripts;
+    const checking = this.recovery && !this.observed;
     const trace = [], calls = [], frames = new Map(), operations = [];
-    let pageTitle, pageHost, scanned, reviewScreen, scanIndex;
+    let pageTitle, pageHost, scanned, reviewScreen, scanIndex, menuMessage, menuEvidence;
     const start = Date.now();
     this.emit?.({ type: 'step', number });
     this.log(number + ' run_script' + (this.verbose ? ' ' + clean(JSON.stringify({ script })) : ''));
@@ -135,6 +142,9 @@ export class CodeMode {
       const write = !isRead(name);
       return this.queue.run(name, args, subSignal, async () => {
         if (this.blocked) throw new Error(this.blocked);
+        if (write && checking && !this.webWindow) {
+          throw new Error('继续任务时请先读取目标窗口，核对上次的操作结果。');
+        }
         if (this.reviewing && write) throw new Error('当前查看历史截图，请先回读实际窗口，再执行操作。');
         if (write && this.uncertainWrite) throw new Error('上一次操作结果不确定，请先回读目标界面，避免重复输入。');
         const targetPID = name === 'launch_app' ? this.webWindow?.browser?.pids?.[0] : args.target?.pid ?? args.pid;
@@ -152,6 +162,7 @@ export class CodeMode {
         this.stats.calls++;
         if (write) {
           this.stats.actions++;
+          if (!this.pendingVerification) this.checkpoint?.({ number, pending: true });
           this.pendingVerification = true;
           this.expected = { pid: args.pid, window_id: args.window_id, tab_id: args.tab_id };
           // 同一脚本中操作前的截图不可充当操作后的依据。
@@ -168,7 +179,7 @@ export class CodeMode {
               this.blocked = '目标应用正在使用或无法保持后台操作，已停止。请核对当前窗口。';
               throw new Error(this.blocked);
             }
-            if (raw.structuredContent?.degraded_reason === 'screen_locked') throw new Error('screen_locked');
+            if (/^screen_locked\b/.test(raw.structuredContent?.degraded_reason)) throw new Error('screen_locked');
             const data = unwrap(raw);
             if (['app_unresponsive', 'ax_app_launching'].includes(data?.degraded_reason)) {
               throw new Error(data.degraded_reason);
@@ -201,6 +212,7 @@ export class CodeMode {
               reviewScreen = undefined;
             }
             if (matches) {
+              if (this.pendingVerification) this.checkpoint?.({ number, pending: false });
               this.pendingVerification = false;
               this.uncertainWrite = false;
             }
@@ -227,32 +239,72 @@ export class CodeMode {
 
     const act = async (name, arg, subSignal, inScreen = false) => {
       const call = (method, params) => dispatch(method, params, subSignal);
+      if (this.browser) name = clickMethod(name, arg);
+      else if (name === 'click' && arg?.button === 'right' && allowed.includes('right_click')) {
+        name = 'right_click';
+        arg = { ...arg };
+        delete arg.button;
+      }
       trace.push(name);
       if (this.browser) {
-        if (!web.includes(name)) throw new Error('请用 web.open/read/click 等网页方法。');
+        if (!web.includes(name)) throw new Error('请用 web.open/read/click/rightClick 等网页方法。');
+        if (checking && !['open', 'read', 'tabs'].includes(name)) throw new Error('继续任务的首轮仅核对当前页面，请先返回回读结果。');
         // 同一个浏览器窗口的读写必须串行，旧的 AX token 会在下一次读取时失效。
         const job = this.webLock.then(async () => {
+          if (this.browser.transition && !['open', 'read', 'tabs', 'selectTab'].includes(name)) {
+            throw new Error('上次操作尚未核实，请先 web.read() 核对结果。');
+          }
           const isResume = name === 'open' && !this.browser.started && this.webWindow.resume;
           const isPick = name === 'open' && !this.browser.started && this.browser.attached;
           const isSearch = name === 'open' && !this.browser.url && !this.browser.attached && typeof arg?.search === 'string';
-          operations.push(isResume ? 'resume' : isPick ? 'attach' : isSearch ? 'search' : name === 'read' && arg?.query ? 'find' :
-            name === 'open' && this.browser.started ? 'read' : name);
           // 只向模型交付稳定读取的最后一帧。导航过程中遇到错误时，早先的画面不能作为成功证明。
           let snapshot;
           const capture = (frame, lease, title) => { snapshot = { frame, lease, title }; };
           const invoke = (method, params) => this.webWindow.perform(method, params, call, subSignal, capture);
-          const result = await this.browser.invoke(name, arg, invoke, subSignal);
-          if (snapshot) {
+          const commit = () => {
+            if (!snapshot) return;
             const { frame, lease, title } = snapshot;
+            snapshot = undefined;
             this.webWindow.commitRead(lease);
+            this.browser.target = this.webWindow.target();
             this.observed = true;
             this.pendingVerification = this.uncertainWrite = false;
             pageTitle = clean(title || '').slice(0, 110);
             pageHost = new URL(lease.href).hostname;
             const ref = lease.pid + '/' + lease.window_id;
             if (frame) frames.set(ref, frame);
+            this.checkpoint?.({ number, lease, pending: false, preview: frame?.data });
+          };
+          // 点击后模型有时先列出标签。先复核跳转，再按更新后的任务范围返回列表。
+          if (['tabs', 'selectTab'].includes(name) && (this.browser.transition || this.webWindow.following)) {
+            operations.push('read');
+            await this.browser.read({ shot: true }, invoke, subSignal);
+            commit();
+          }
+          operations.push(isResume ? 'resume' : isPick ? 'attach' : isSearch ? 'search' : name === 'read' && arg?.query ? 'find' :
+            name === 'open' && this.browser.started ? 'read' : name);
+          if (name === 'read' && this.webWindow.following) arg = { ...arg, shot: true };
+          const result = await this.browser.invoke(name, arg, invoke, subSignal);
+          commit();
+          menuEvidence = undefined;
+          if (result.contextMenu || name === 'rightClick') {
+            const menu = result.contextMenu;
+            menuMessage = menu ? (menu.kind === 'browser' ? '浏览器菜单' : '网页菜单') +
+              (menu.items.length ? ' · ' + menu.items.length + ' 个可用选项' : ' · 暂无可用选项') : '暂未识别到右键菜单';
+            menuEvidence = { contextMenu: menu, notice: result.notice };
+          } else if (name === 'dismissMenu') menuMessage = result.notice ? '未确认菜单关闭' : '右键菜单已关闭';
+          else if (result.inspectorOpen && operations.includes('click')) menuMessage = '已检测到开发者工具';
+          if (name === 'rightClick' || name === 'dismissMenu') {
+            trace.push('read');
+            operations.push('read');
           }
           return result;
+        }).catch(error => {
+          if (error instanceof PageChangedError) {
+            this.blocked = error.message;
+            if (!this.webWindow.isolated) this.checkpoint?.({ number, needsSelection: true });
+          }
+          throw error;
         });
         this.webLock = job.catch(() => {});
         return job;
@@ -316,13 +368,28 @@ export class CodeMode {
       { name: 'reflect', execute: status => {
         if (typeof status !== 'string') throw new Error('reflect 需要一句进度摘要。');
         this.reflection = clean(status).slice(0, 750);
+        this.checkpoint?.({ number, message: this.reflection });
         return this.reflection;
       } },
       { name: 'recipes', execute: () => this.recipes?.list(this.mode) || [] },
       { name: 'reuse', spread: true, execute: ([id, args], ctx) => reuse(id, args, ctx) },
     ];
     if (this.browser) {
-      for (const name of web) globals.push({ name: 'web.' + name, execute: (args, ctx) => act(name, args, ctx.signal) });
+      for (const name of web) {
+        if (name === 'click' || name === 'rightClick') {
+          globals.push({ name: 'web.' + name, spread: true, execute: (args, ctx) => {
+            let [target, options] = args;
+            if (args.length > 1) {
+              if (args.length === 2 && typeof target === 'number' && typeof options === 'number') {
+                target = { x: target, y: options };
+              } else if (args.length === 2 && typeof target === 'string' && options && typeof options === 'object') {
+                target = { ...options, ref: target };
+              } else throw new Error('请传入单个 ref 或 {x,y,button} 点击参数。');
+            }
+            return act(name, target, ctx.signal);
+          } });
+        } else globals.push({ name: 'web.' + name, execute: (arg, ctx) => act(name, arg, ctx.signal) });
+      }
     } else {
       globals.push({ name: 'cua', spread: true, execute: ([name, args = {}], ctx) => act(name, args, ctx.signal) });
       if (this.screen) for (const method of screenMethods) {
@@ -380,6 +447,18 @@ export class CodeMode {
     if (res.ok) {
       saveWrites(this.store, res.storeWrites);
       if (res.value !== undefined) parts.push(encode(res.value));
+      if (!parts.length && menuEvidence) parts.push(encode(menuEvidence));
+      // 脚本只发出了导航时，也要把落地页的画面和文字带回本轮。回读失败绝不重发写操作。
+      if (this.browser?.transition && ['go', 'click', 'type'].includes(trace.at(-1)) && !failed) {
+        try {
+          const page = await act('read', { shot: true }, signal);
+          parts.push('操作后回读 ' + encode(page));
+        } catch (error) {
+          signal.throwIfAborted();
+          failed = true;
+          parts.unshift('操作已发送，回读未完成。' + clean(error.message) + ' 请先检查页面，不要重放。');
+        }
+      }
     } else {
       this.stats.failures++;
       parts.unshift('脚本失败 ' + clean(res.error.message).replace(/。$/, '') + '。保留前面可能已发生的操作，检查状态后再继续。');
@@ -391,7 +470,9 @@ export class CodeMode {
     const text = clip(clean(parts.join('\n') || (calls.length ? '已调用 ' + calls.join(', ') : '脚本没有返回值。')), 16000);
     const details = { calls, elapsed: Date.now() - start, images: images.length, failed: !res.ok || failed,
       ...(scanned && { scanned }), ...(reviewScreen && { reviewScreen }) };
-    this.emit?.({ type: 'observed', number, ...details, ...(this.webWindow && { operations, pageTitle, pageHost }), preview: images.at(-1)?.data });
+    this.emit?.({ type: 'observed', number, ...details, ...(this.webWindow && { operations, pageTitle, pageHost }),
+      ...(menuMessage && { message: menuMessage }),
+      preview: this.webWindow && this.checkpoint ? undefined : images.at(-1)?.data });
     this.recent.push(details);
     if (this.recent.length > 6) this.recent.shift();
     this.log('  ' + (calls.join(' → ') || '本地脚本') + (images.length ? '  ·  ' + images.length + ' 张截图' : '') +

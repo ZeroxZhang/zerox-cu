@@ -50,6 +50,27 @@ test('模型早答时要求真实回读，手动构造 run_script 之外的工�
   assert.equal(r.answer, '已核验');
 });
 
+test('只看过页面、明确承认未读到用户要求的源码时保留失败原因，普通说明不受影响', async () => {
+  const answer = '已经看过页面，**仍未读到源码**，无法确认结果。';
+  const failed = setup([script(read), assistant(answer)]);
+  await assert.rejects(failed.run({ task: '查看网页源代码' }), /仍未读到源码/);
+  const info = setup([script(read), assistant('网页目前没有右键菜单。')]);
+  assert.equal((await info.run({ task: '为什么没有右键菜单？' })).answer, '网页目前没有右键菜单。');
+  const readOK = setup([script(read), assistant('已核对示例，未看到源码中的拼写错误。')]);
+  assert.match((await readOK.run({ task: '检查示例源码的拼写' })).answer, /已核对/);
+});
+
+test('明确要求右键而模型误称没有右键工具时提醒一次，操作后不用提示重复写入', async () => {
+  const right = 'await cua("right_click",{pid:1,window_id:7,element_token:"s00000001:1"});' + read;
+  const driver = { catalog: new Map(['get_window_state', 'right_click'].map(name => [name, { name }])) };
+  const ok = setup([script(read), assistant('没能自己右键。'), script(right), assistant('已看到菜单。')], driver);
+  assert.equal((await ok.run({ task: '右键打开菜单' })).answer, '已看到菜单。');
+  assert.equal(ok.calls.filter(x => x === 'right_click').length, 1);
+  const no = setup([script(read), script(right), assistant('未能打开开发者工具。')], driver);
+  await assert.rejects(no.run({ task: '右键打开开发者工具' }), /未能打开/);
+  assert.equal(no.calls.filter(x => x === 'right_click').length, 1);
+});
+
 test('模拟模型流在成功写入后中断，恢复时只继续读取，不重放写入', async () => {
   const s = setup([script(read), script(write), assistant([], { stopReason: 'error', errorMessage: 'connection reset' }),
     script(read), assistant('恢复成功')]);

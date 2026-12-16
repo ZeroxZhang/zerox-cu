@@ -5,6 +5,7 @@ import { WebWindow, describePage } from '../src/window-web.mjs';
 import { browserLaunch, pageRect } from '../src/system.mjs';
 import { backgroundBundle, backgroundTitle } from '../src/background-web.mjs';
 import { instructions } from '../src/prompt.mjs';
+import { Recipes } from '../src/recipes.mjs';
 import { taskAddress } from '../src/web-start.mjs';
 import { parse } from '../bin/zerox-cu.mjs';
 import { requestOptions } from '../bin/gui.mjs';
@@ -46,7 +47,7 @@ function fixture({ running = true, prior, resolve, crop, edit, extra = [], fast 
   const calls = [], events = [];
   let created = !!prior, address = created ? url : '', href = created ? url : 'about:blank', serial = 0;
   const driver = {
-    catalog: new Map(['launch_app', 'list_windows', 'get_window_state', 'set_value', 'hotkey', 'press_key', 'click', 'move_cursor', 'run_steps']
+    catalog: new Map(['launch_app', 'list_windows', 'get_window_state', 'set_value', 'hotkey', 'press_key', 'click', 'right_click', 'move_cursor', 'run_steps']
       .map(name => [name, { name }])),
     call: async (name, args) => {
       calls.push({ name, ...args });
@@ -62,11 +63,11 @@ function fixture({ running = true, prior, resolve, crop, edit, extra = [], fast 
           break;
         case 'hotkey': if (args.keys.join() === 'cmd,n') created = true; break;
         case 'set_value': address = args.value; break;
-        case 'press_key': href = address; break;
+        case 'press_key': if (args.key === 'return') href = address; break;
         case 'get_window_state':
           assert.equal(args.window_id, 22, '不能读取已有的个人窗口');
           data = scene(href, address, 's' + String(++serial).padStart(8, '0'));
-          edit?.(data, serial);
+          edit?.(data, serial, args);
           if (args.include_screenshot) content = [{ type: 'image', data: 'FULL-WINDOW', mimeType: 'image/png' }];
           break;
       }
@@ -206,8 +207,9 @@ test('Chrome 使用受信任的新窗口请求，按原进程新增窗口绑定�
     creates_new_application_instance: true, additional_arguments: ['--new-window', url] });
   assert.deepEqual(rt.webWindow.lease, { ...resume, bundle: chrome.bundle });
   assert.equal((await rt.execute('return web.go("/product")')).isError, false);
-  assert.equal(calls.at(-1).name, 'click');
-  assert.equal(calls.at(-1).window_id, 22);
+  assert.deepEqual(calls.filter(c => c.name === 'click').map(c => c.window_id), [22]);
+  assert.equal(calls.at(-1).name, 'get_window_state');
+  assert.ok(calls.at(-1).include_screenshot);
   assert.ok(!calls.some(c => ['hotkey', 'press_key', 'set_value'].includes(c.name)));
   assert.equal(calls.filter(c => c.name === 'launch_app').length, 1);
 });
@@ -271,7 +273,8 @@ test('无可靠裁剪时只提供 AX，既不发送整图也不接受无图坐�
   assert.equal(opened.content.length, 1);
   assert.doesNotMatch(opened.content[0].text, /image|SECRET|PRIVATE/);
   assert.equal((await rt.execute('return web.click({x:0,y:0})')).isError, true);
-  assert.ok(!calls.some(c => c.name === 'click'));
+  assert.equal((await rt.execute('return web.rightClick({x:0,y:0})')).isError, true);
+  assert.ok(!calls.some(c => c.name.endsWith('click')));
   const bad = { ...scene(), screenshot_frame_valid: false };
   assert.equal(pageRect(bad, page), undefined);
   assert.equal(pageRect(scene(), { frame: { ...page.frame, x: -222 } }), undefined);
@@ -291,14 +294,183 @@ test('操作前用新树核对控件身份，拒绝位置变化和复用旧控�
   assert.equal(r.isError, false);
   mode = 'shift';
   assert.equal((await rt.execute('return web.click({x:22,y:42})')).isError, true);
+  assert.equal((await rt.execute('return web.rightClick(22,42)')).isError, true);
   mode = 'change';
   assert.equal((await rt.execute('return web.click(load("ref"))')).isError, true);
+  assert.equal((await rt.execute('return web.rightClick(load("ref"))')).isError, true);
   mode = '';
   assert.equal((await rt.execute('return web.hover(load("ref"))')).isError, false);
   const cursor = calls.find(c => c.name === 'move_cursor');
   assert.deepEqual(cursor.target, { kind: 'window', pid, window_id: 22 });
   assert.deepEqual([cursor.x,cursor.y], [230,110]);
-  assert.ok(!calls.some(c => c.name === 'click'));
+  assert.ok(!calls.some(c => c.name.endsWith('click')));
+});
+
+test('工具库右键使用本次网页控件，回读新菜单，选项要用最新引用，右键不产生导航许可', async () => {
+  const { rt, calls, events } = fixture({ prior: resume, fast: true, start: { mode: 'web', recipes: new Recipes(), canSee: false },
+    edit: (state, n) => {
+      if (!calls.some(c => c.name === 'right_click') || calls.some(c => c.name === 'click')) return;
+      state.elements.push({ role: 'AXMenu', parent_index: 5, element_index: 18 },
+        { role: 'AXMenuItem', parent_index: 18, element_index: 19, label: '打开详情', element_token: 'new' + n + ':19',
+          frame: { x: 84, y: -918, w: 130, h: 30 } });
+    } });
+  assert.match(instructions(rt), /web.rightClick/);
+  const result = await rt.execute('const s=await web.open(); const ref=s.actions[0].split(" ")[0];store("old",ref);' +
+    'return tools.web_rightClick_read({inputs:[ref]})');
+  assert.equal(result.isError, false, result.content[0].text);
+  const menu = JSON.parse(result.content[0].text).contextMenu;
+  assert.equal(menu.kind, 'page');
+  assert.equal(menu.items[0].name, '打开详情');
+  assert.ok(!rt.webWindow.following && !rt.pendingVerification);
+  assert.deepEqual(events.at(-1).operations, ['resume', 'rightClick', 'read']);
+  assert.match(events.at(-1).message, /网页菜单 · 1 个可用选项/);
+  const clicks = calls.filter(c => c.name.endsWith('click'));
+  assert.equal(clicks.length, 1);
+  assert.equal(clicks[0].name, 'right_click');
+  assert.equal(clicks[0].delivery_mode, 'background');
+  assert.equal(clicks[0].element_token, 's00000003:7');
+  assert.ok(!calls.some(c => c.include_screenshot));
+  assert.equal((await rt.execute('return web.click(load("old"))')).isError, true);
+  const action = await rt.execute('await web.click("' + menu.items[0].ref + '");return web.read()');
+  assert.equal(action.isError, false, action.content[0].text);
+  assert.equal(JSON.parse(action.content[0].text).contextMenu, undefined);
+  assert.match(calls.find(c => c.name === 'click').element_token, /^new\d+:19$/);
+});
+
+test('网页坐标右键复用截图裁剪偏移，未见菜单时不重复、不误发左键', async () => {
+  const { rt, calls, events } = fixture({ prior: resume, fast: true });
+  await rt.execute('return web.open()');
+  for (const script of ['web.rightClick({ref:"p2:7",x:0,y:0})', 'web.click({x:0,y:1,button:"middle"})',
+    'web.rightClick({x:1,y:2,button:"left"})', 'web.rightClick({x:1400,y:0})',
+    'web.rightClick({x:1,y:2,foreground:true})', 'web.click({x:1,y:2,button:"right",foreground_fallback:true})',
+    'web.rightClick({x:1,y:2,delivery_mode:"foreground"})', 'web.dismissMenu()']) {
+    assert.equal((await rt.execute('return ' + script)).isError, true, script);
+  }
+  const r = await rt.execute('return web.click({x:22,y:42,button:"right"})');
+  assert.equal(r.isError, false, r.content[0].text);
+  assert.match(JSON.parse(r.content[0].text).notice, /未识别到菜单/);
+  assert.equal(r.content[1].data, 'PAGE');
+  assert.ok(!rt.webWindow.following && !rt.pendingVerification);
+  assert.deepEqual(calls.filter(c => c.name.endsWith('click') || c.name === 'press_key'), [
+    { name: 'right_click', pid, window_id: 22, x: 222, y: 112, delivery_mode: 'background' },
+  ]);
+  assert.deepEqual(events.at(-1).operations, ['rightClick', 'read']);
+  assert.doesNotMatch(JSON.stringify([r, events]), /FULL-WINDOW|PRIVATE|SECRET/);
+});
+
+function nativeFixture() {
+  const options = { position: 84, inspect: '检查' };
+  const fixtureState = fixture({ prior: resume, fast: true, edit: (state, n, args) => {
+    const sent = fixtureState.calls.map(c => c.name);
+    if (options.large) {
+      state.truncated = !args.query;
+      state.ui_tree_revision = 17;
+      if (!args.query?.includes(sent.includes('click') ? 'AXWebArea' : 'AXMenu')) return;
+    }
+    state.elements.push({ role: 'AXWindow', element_index: 0 },
+      { role: 'AXMenuBar', element_index: 30 },
+      { role: 'AXMenu', element_index: 31, parent_index: 30, frame: { x: 84, y: -918, w: 160, h: 115 } },
+      { role: 'AXMenuItem', element_index: 32, parent_index: 31, label: 'PRIVATE BAR', element_token: 'bar' });
+    if (sent.includes('click')) {
+      state.elements.push({ role: 'AXWebArea', url: 'devtools://devtools/bundled/', element_index: 35, frame: page.frame },
+        { role: 'AXStaticText', label: 'PRIVATE CONSOLE', element_index: 36, parent_index: 35 });
+    } else if ((options.preexisting || sent.includes('right_click')) && !sent.includes('press_key')) {
+      const frame = { x: options.position, y: -918, w: 160, h: 115 };
+      const item = { role: 'AXMenuItem', parent_index: 11, frame: { ...frame, h: 25 }, actions: ['AXPress','AXPick'] };
+      state.elements.push({ role: 'AXMenu', element_index: 11, parent_index: 0, frame },
+        { ...item, element_index: 12, label: options.inspect, element_token: 'inspect-' + n },
+        { ...item, element_index: 13, label: 'PRIVATE CLIPBOARD', element_token: 'secret' },
+        { ...item, element_index: 14, label: 'Copy', enabled: false, element_token: 'disabled' });
+    }
+  } });
+  return { ...fixtureState, options };
+}
+
+test('大页面菜单独立读取，中断恢复时复核原菜单，不还原旧令牌或重新右键', async () => {
+  const { rt, driver, calls, options } = nativeFixture();
+  options.large = true;
+  const r = await rt.execute('await web.open();return web.rightClick(30,40)');
+  assert.equal(r.isError, false, r.content[0].text);
+  const lease = rt.webWindow.lease;
+  assert.equal(lease.menu.kind, 'browser');
+  assert.match(lease.menu.key, /^[0-9a-f]{64}$/);
+  assert.deepEqual(Object.keys(lease.menu).sort(), ['expires', 'key', 'kind']);
+  assert.doesNotMatch(JSON.stringify(lease), /CLIPBOARD|检查|inspect-|element_token|"ref"/);
+  rt.close();
+  const resumeWith = menu => new CodeMode({ mode: 'web', driver, resume: { ...lease, menu }, fast: true, canSee: false,
+    webOptions: { resolve: async () => browser }, recovery: { pending: false } });
+  for (const bad of [{ ...lease.menu, key: '1'.repeat(64) }, { ...lease.menu, expires: Date.now() - 1 }]) {
+    const wrong = resumeWith(bad);
+    const result = await wrong.execute('return web.open()');
+    assert.equal(JSON.parse(result.content[0].text).contextMenu, undefined);
+    assert.equal((await wrong.execute('return web.dismissMenu()')).isError, true);
+    wrong.close();
+  }
+  const restored = resumeWith(lease.menu);
+  const result = await restored.execute('return web.open()');
+  const item = JSON.parse(result.content[0].text).contextMenu.items[0];
+  assert.equal(item.name, '检查');
+  assert.deepEqual(restored.webWindow.lease.menu, lease.menu);
+  assert.equal(restored.stats.actions, 0);
+  const clicked = await restored.execute('await web.click("' + item.ref + '");return web.read()');
+  assert.equal(clicked.isError, false, clicked.content[0].text);
+  assert.equal(JSON.parse(clicked.content[0].text).inspectorOpen, true);
+  assert.equal(restored.webWindow.lease.menu, undefined);
+  assert.deepEqual(calls.filter(c => c.name.endsWith('click') || c.name === 'press_key').map(c => c.name), ['right_click', 'click']);
+  assert.match(calls[calls.findIndex(c => c.name === 'click') - 1].query, /AXMenu/);
+  restored.close();
+});
+
+test('只接入本次右键的原生页面菜单，检查使用新令牌，保留网页且不透出控制台', async () => {
+  const { rt, calls, events } = nativeFixture();
+  const r = await rt.execute('const s=await web.open();await web.click(s.actions[0].split(" ")[0],{button:"right"})');
+  assert.equal(r.isError, false, r.content[0].text);
+  const menu = JSON.parse(r.content[0].text).contextMenu;
+  assert.equal(menu.kind, 'browser');
+  assert.match(events.at(-1).message, /浏览器菜单 · 1 个可用选项/);
+  assert.deepEqual(menu.items.map(x => x.name), ['检查']);
+  const ref = menu.items[0].ref;
+  for (const script of ['web.click({x:0,y:0})', 'web.click("m1:0")', 'web.rightClick("' + ref + '")',
+    'web.type({ref:"' + ref + '",text:"x"})', 'web.go("/other")']) {
+    assert.equal((await rt.execute('return ' + script)).isError, true);
+  }
+  const reread = await rt.execute('return web.read()');
+  assert.equal((await rt.execute('return web.click("' + ref + '")')).isError, true);
+  const current = JSON.parse(reread.content[0].text).contextMenu.items[0];
+  const select = await rt.execute('await web.click("' + current.ref + '");return web.read({shot:true})');
+  assert.equal(select.isError, false, select.content[0].text);
+  assert.equal(JSON.parse(select.content[0].text).inspectorOpen, true);
+  assert.equal(rt.webWindow.lease.href, url);
+  assert.deepEqual(calls.filter(c => c.name.endsWith('click')).map(c => c.name), ['right_click', 'click']);
+  const choice = calls.find(c => c.name === 'click');
+  assert.equal(choice.element_token, 'inspect-' + calls.slice(0, calls.indexOf(choice)).filter(c => c.name === 'get_window_state').length);
+  assert.equal(choice.delivery_mode, 'background');
+  assert.doesNotMatch(JSON.stringify([r, reread, select, events]), /PRIVATE|SECRET|FULL-WINDOW|devtools:|inspect-|CLIPBOARD/);
+});
+
+test('不接管预先存在、远离指针或已改变的弹层，关闭菜单只向已核实的窗口发送 Escape', async () => {
+  for (const mode of ['preexisting', 'away', 'changed', 'dismiss']) {
+    const { rt, calls, options } = nativeFixture();
+    options.preexisting = mode === 'preexisting';
+    if (mode === 'away') options.position = 610;
+    const r = await rt.execute('await web.open();return web.rightClick(30,40)');
+    if (mode === 'preexisting') assert.equal(r.isError, true);
+    else {
+      assert.equal(r.isError, false, r.content[0].text);
+      const menu = JSON.parse(r.content[0].text).contextMenu;
+      if (mode === 'away') assert.equal(menu, undefined);
+      if (mode === 'changed') {
+        options.inspect = 'Copy';
+        assert.equal((await rt.execute('return web.click("' + menu.items[0].ref + '")')).isError, true);
+      }
+    }
+    const dismissed = await rt.execute('return web.dismissMenu()');
+    assert.equal(dismissed.isError, mode !== 'dismiss');
+    assert.equal(calls.some(c => c.name === 'click'), false);
+    assert.equal(calls.filter(c => c.name === 'right_click').length, mode === 'preexisting' ? 0 : 1);
+    assert.deepEqual(calls.filter(c => c.name === 'press_key'), mode === 'dismiss' ?
+      [{ name: 'press_key', key: 'escape', pid, window_id: 22, delivery_mode: 'background' }] : []);
+  }
 });
 
 test('系统默认浏览器的地址栏无法验证时不按回车，也不反复创建新窗口', async () => {
@@ -342,7 +514,8 @@ test('网页表单的点击、全选、输入和回车都走精确窗口的后�
 
 test('核验期间允许页面从旧内容过渡到新内容，读取稳定后会锁定网址', async () => {
   const adapter = new WebWindow();
-  Object.assign(adapter, { w: { pid, window_id: 22 }, opened: true, location: url, browser, following: Date.now() + 10000 });
+  Object.assign(adapter, { w: { pid, window_id: 22 }, opened: true, location: url, browser });
+  adapter.follow(scene(), url + 'product');
   let lease;
   const read = href => adapter.snapshot({}, async () => ({ data: scene(href) }), undefined, (_, current) => { lease = current; });
   await read(url);

@@ -107,7 +107,12 @@ try {
       assert.equal(pixel.delivery.mode, 'background');
       await delay(180);
       after = await verify(2, 'test123');
-      console.log('虚拟指针和窗口内坐标点击通过。');
+      const secondary = JSON.parse(await execute(script + coords + 'return await cua("right_click",{...w,x,y})'));
+      assert.equal(secondary.delivery.mode, 'background');
+      await delay(180);
+      after = await verify(2, 'test123');
+      assert.equal(after.rightClicks, 1);
+      console.log('虚拟指针、窗口内左键和右键点击通过。');
     } else console.log('未授权录屏，跳过虚拟指针和像素点击。');
     if (after.activated) console.log('收到应用内激活事件，系统未将该应用切到前台。');
     console.log('后台窗口写值、按键、点击、批处理、文字输入和回读通过。前台进程、指针位置和剪贴板变化次数未改变。');

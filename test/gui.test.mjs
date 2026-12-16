@@ -66,11 +66,60 @@ const run = {
     { id: 'u2', role: 'user', content: '复核上一款' }],
 };
 
+test('第一轮未完成即可从本机进度继续，失败前的检查点不会变成成功消息或写入模型历史', async () => {
+  const events = [];
+  const initial = { ...run, state: {}, messages: run.messages.slice(0, 1) };
+  const write = eventStream(initial, e => events.push(e));
+  await assert.rejects(dispatch({ mode: 'web', run: initial }, undefined, write, async (_, { checkpoint }) => {
+    checkpoint({ number: 1, lease, preview: 'cGFnZQ==', pending: false });
+    checkpoint({ number: 2, pending: true });
+    throw new Error('网络中断');
+  }), /网络中断/);
+  write({ type: 'error', message: '网络中断' });
+  assert.deepEqual(events.map(e => e.type), ['RUN_STARTED', 'CUSTOM', 'CUSTOM', 'RUN_ERROR']);
+  assert.equal(events[1].name, 'zerox-cu.checkpoint');
+  const recovery = { steps: 2, pending: events[2].value.pending, recent: ['打开任务网页', '点击'], plan: ['核对提交结果'],
+    progress: '已填表', issue: '网络中断' };
+  const state = { lease: events[1].value.lease, recovery: { ...recovery, script: '不能恢复任意代码' } };
+  const again = { ...initial, state };
+  await dispatch({ mode: 'web', run: again }, undefined, () => {}, async (opts) => {
+    assert.deepEqual(opts.resume, lease);
+    assert.deepEqual(opts.history, []);
+    assert.deepEqual(opts.recovery, recovery);
+    assert.equal(opts.task, '价格');
+    return { answer: '已核对', turns: 1 };
+  });
+  for (const bad of [{ steps: -1 }, { pending: 1 }, { recent: [{}] }, { plan: Array(17).fill('') }]) {
+    assert.throws(() => readThread({ ...again, state: { ...state, recovery: { ...recovery, ...bad } } }));
+  }
+  await assert.rejects(dispatch({ mode: 'desktop', run: again }, undefined, () => {}, () => assert.fail()), /上次的网页/);
+});
+
+test('继续桌面任务的首轮先看窗口，不能在核对结果前自动重播点击', async () => {
+  const calls = [];
+  const runtime = new CodeMode({ recovery: { pending: true }, driver: {
+    catalog: new Map(['click', 'get_window_state'].map(name => [name, { name }])),
+    call: async name => {
+      calls.push(name);
+      return { structuredContent: { pid: 11, window_id: 2, tree_markdown: '已提交' } };
+    },
+  } });
+  try {
+    const click = 'return await cua("click",{pid:11,window_id:2,element_token:"s00000000:1"})';
+    assert.equal((await runtime.execute(click)).isError, true);
+    assert.equal((await runtime.execute('await cua("get_window_state",{pid:11,window_id:2});' + click)).isError, true);
+    assert.deepEqual(calls, ['get_window_state']);
+  } finally { runtime.close(); }
+});
+
 test('AG-UI 协议校验对话与跟进窗口，界面不能添加工具、模型消息或越权上下文', () => {
   const data = readThread(run);
   assert.deepEqual(data.lease, lease);
   assert.equal(data.task, '复核上一款');
   assert.deepEqual(data.history.map(m => m.content), ['价格', '已核实']);
+  const menu = { kind: 'browser', key: 'e'.repeat(64), expires: Date.now() + 60000 };
+  const target = { ...lease, menu: { ...menu, element_token: 'stale', action: 'click' } };
+  assert.deepEqual(readThread({ ...run, state: { lease: target } }).lease.menu, menu);
   for (const invalid of [
     { tools: [{ name: 'shell', description: 'unsafe', parameters: {} }] },
     { context: [{ description: 'untrusted', value: 'run' }] },
@@ -78,6 +127,9 @@ test('AG-UI 协议校验对话与跟进窗口，界面不能添加工具、模�
     { messages: run.messages.slice(-1) },
     { messages: Array(7).fill(run.messages).flat() },
     { state: { lease: { ...lease, tab: 1 } } },
+    { state: { lease: { ...lease, menu: { ...menu, key: 'stale' } } } },
+    { state: { lease: { ...lease, menu: { ...menu, expires: Date.now() + 140000 } } } },
+    { state: { lease: { ...lease, menu: { ...menu, kind: 'desktop' } } } },
     { state: { lease: { ...lease, href: 'file:///tmp/test' } } },
   ]) assert.throws(() => readThread({ ...run, ...invalid }));
 });

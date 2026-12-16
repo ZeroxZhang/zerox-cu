@@ -15,7 +15,7 @@ const windowRef = { pid: 123, window_id: 400 };
 const ok = structuredContent => ({ structuredContent, content: [] });
 const tree = { tree_markdown: '[1] AXButton', snapshot_id: 's00000001' };
 const fake = (call = async () => ok(tree)) => ({
-  catalog: new Map(['get_window_state', 'list_windows', 'launch_app', 'click', 'run_steps', 'type_text', 'hotkey', 'press_key']
+  catalog: new Map(['get_window_state', 'list_windows', 'launch_app', 'click', 'right_click', 'run_steps', 'type_text', 'hotkey', 'press_key']
     .map(name => [name, { name, inputSchema: { properties: { session: { type: 'string' } } } }])), call,
 });
 const temp = async t => {
@@ -187,6 +187,30 @@ test('自动提炼、跨进程载入和参数化重用，不存真实输入，�
   await assert.rejects(reload.use('web', id, {}));
   assert.equal(deriveRecipe('desktop', ['click', 'break', 'get_window_state']), undefined);
   assert.deepEqual(deriveRecipe('web', ['click', 'click', 'read']).steps, ['click']);
+});
+
+test('工具库首次启动即含网页与桌面右键，桌面模板回读同一窗口，内置操作不重复落盘', async t => {
+  const path = await temp(t);
+  const library = await new Recipes(path).load();
+  assert.deepEqual(library.list().map(r => [r.id, r.mode, r.builtIn]), [
+    ['web_rightClick_read', 'web', true], ['desktop_right_click_read', 'desktop', true],
+  ]);
+  const calls = [];
+  const rt = new CodeMode({ driver: fake(async (name, arg) => { calls.push({ name, ...arg }); return ok(tree); }),
+    recipes: library, canSee: false });
+  const r = await rt.execute('return tools.desktop_right_click_read({target:{pid:123,window_id:400},inputs:[{element_token:"t:4"}]})');
+  assert.equal(r.isError, false, r.content[0].text);
+  assert.deepEqual(calls.map(x => [x.name, x.pid, x.window_id]), [['right_click',123,400], ['get_window_state',123,400]]);
+  assert.equal(calls[0].delivery_mode, 'background');
+  assert.equal(calls[1].include_screenshot, false);
+  assert.equal(rt.pendingVerification, false);
+  await rt.learn();
+  await library.learn('web', ['rightClick', 'read']);
+  assert.deepEqual(await readdir(path), []);
+  await assert.rejects(library.use('web', 'web_rightClick_read', { inputs: [['a','b']] }, () => assert.fail()), /不能批量/);
+  assert.equal(library.list('desktop').length, 1);
+  assert.equal(library.list('web').length, 1);
+  rt.close();
 });
 
 

@@ -19,8 +19,10 @@ struct Inspector: View {
                 Text(title).font(.system(size: 21, weight: .bold))
                 if page == .preferences,
                    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
-                    Text("zerox-cu \(version)").font(.callout).foregroundStyle(.secondary)
-                        .textSelection(.enabled).accessibilityLabel("应用版本 \(version)")
+                    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+                    let display = version + (build.map { " (\($0))" } ?? "")
+                    Text("zerox-cu \(display)").font(.callout).foregroundStyle(.secondary)
+                        .textSelection(.enabled).accessibilityLabel("应用版本 \(display)")
                 }
                 Spacer()
                 Button(page == .model || page == .tabs ? "取消" : "完成") { app.panel = nil }
@@ -220,14 +222,17 @@ struct Inspector: View {
 
     var library: some View {
         VStack(alignment: .leading, spacing: 13) {
-            Text("完成操作并核对结果后，zerox-cu 会自动保存可复用的步骤。执行新任务时，它会按需选择模板并重新定位目标。")
+            Text("在任务里直接说“右键点击目标，查看菜单”即可使用内置操作。zerox-cu 也会从已核对的操作中保存可复用的步骤。")
                 .font(.body).foregroundStyle(.secondary).lineSpacing(3)
             if app.recipes.isEmpty {
                 Text("暂无工具。试试运行一个示例任务。").foregroundStyle(.secondary).padding(.vertical, 18)
             } else {
                 ScrollView {
                     VStack(spacing: 0) {
-                        ForEach(app.recipes.sorted(by: { $0.id < $1.id })) { recipe in
+                        ForEach(app.recipes.sorted { a, b in
+                            let preset = a.builtIn == true
+                            return preset == (b.builtIn == true) ? a.id < b.id : preset
+                        }) { recipe in
                             let web = recipe.mode == "web"
                             HStack(spacing: 12) {
                                 CircleMark(symbol: web ? "globe" : "macwindow", color: .brand)
@@ -238,6 +243,11 @@ struct Inspector: View {
                                         .textSelection(.enabled)
                                 }
                                 Spacer()
+                                if recipe.builtIn == true {
+                                    Text("内置").font(.caption.weight(.medium)).foregroundStyle(Color.brand)
+                                        .padding(.horizontal, 6).padding(.vertical, 3)
+                                        .background(Color.brand.opacity(0.09), in: Capsule())
+                                }
                                 Text(web ? "网页" : "桌面应用").font(.callout).foregroundStyle(.secondary)
                             }.padding(.vertical, 12)
                             Divider()

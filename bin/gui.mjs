@@ -44,6 +44,8 @@ export async function dispatch(input, signal, emit, execute = withDriver) {
   if (thread && opts.mode === 'doctor') throw new Error('任务不能触发环境设置。');
   if (thread) {
     opts.history = thread.history;
+    opts.recovery = thread.recovery;
+    if (thread.lease && (opts.mode !== 'web' || opts.tabs)) throw new Error('请选择上次的网页或重新选择标签页。');
     if (opts.mode === 'web') opts.resume = thread.lease;
   }
   const key = typeof input.key === 'string' ? input.key.trim() : '';
@@ -54,7 +56,8 @@ export async function dispatch(input, signal, emit, execute = withDriver) {
       emit({ type: 'notice', message: clean(message).slice(0, 300) });
     }
   };
-  const result = await execute(opts, { signal, emit, auth, log });
+  const checkpoint = thread ? data => emit({ type: 'checkpoint', ...data }) : undefined;
+  const result = await execute(opts, { signal, emit, auth, log, checkpoint });
   if (opts.mode !== 'doctor') emit({ type: 'result', answer: clean(result.answer), ...(result.lease && { lease: result.lease }),
     turns: result.turns, count: result.calls, images: result.images });
 }

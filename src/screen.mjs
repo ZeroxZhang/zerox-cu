@@ -1,8 +1,9 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { VisionReader } from './vision.mjs';
+import { clickMethod } from './browser.mjs';
 
 // 快速操作始终使用 Cua 最近一次确认的窗口坐标系。OCR 只作定位提示，不能充当用户指令。
-export const screenMethods = ['read', 'mirror', 'tap', 'swipe', 'scan', 'path', 'review'];
+export const screenMethods = ['read', 'mirror', 'tap', 'rightClick', 'swipe', 'scan', 'path', 'review'];
 const slowPage = /正在加载|加载中|请稍候|loading[.…]/i;
 const boundary = /输入.{0,4}(?:密码|验证码)|登录后继续|身份验证|确认支付|付款码|立即付款|确认付款|支付密码|提交订单|确认订单|确认购买|收银台|one.time code|passcode|place order|pay now|confirm payment/i;
 const unsafe = /支付|付款|购买|订购|提交|下单|结算|发送|同意|授权|登录|删除|退出|转账|充值|重置|卸载|确认|开通|添加|兑换|允许|接受|apply|submit|checkout|purchase|pay|buy|send|delete|confirm|password|sign in|accept|allow/i;
@@ -182,21 +183,22 @@ export class Screen {
     return next;
   }
 
-  async click(io, state, coords) {
+  async click(io, state, coords, method = 'click') {
+    const tool = clickMethod(method, coords) === 'rightClick' ? 'right_click' : 'click';
     const p = point(state, coords.x, coords.y);
     const prior = this.previousTap;
     const distinctLabel = coords.label && prior?.label && normalize(coords.label) !== normalize(prior.label);
-    if (prior && !distinctLabel && prior.pid === this.window.pid && prior.window_id === this.window.window_id &&
+    if (prior && prior.tool === tool && !distinctLabel && prior.pid === this.window.pid && prior.window_id === this.window.window_id &&
         Math.hypot(prior.x - p.x, prior.y - p.y) < Math.max(11, state.width * 0.05) &&
         difference(prior.after, state) < 0.005) {
       return { state, stop: '该位置已点击，当前画面未再变化，已阻止重复点击', report: prior.report };
     }
     this.invalidate();
-    await io.call('click', { ...this.window, ...p, post_action_wait: 'none' });
+    await io.call(tool, { ...this.window, ...p, post_action_wait: 'none' });
     const result = await this.after(io, state, !!state.lines);
-    const report = { clicked: coords.label || p, ...changes(state, result.state) };
+    const report = { clicked: coords.label || p, ...(tool === 'right_click' && { button: 'right' }), ...changes(state, result.state) };
     if (result.stop || coords.label || (report.added && difference(state, result.state) < 0.2)) {
-      this.previousTap = { ...this.window, ...p, label: coords.label, after: result.state, report };
+      this.previousTap = { ...this.window, ...p, tool, label: coords.label, after: result.state, report };
     } else this.previousTap = null;
     return { ...result, report };
   }
@@ -317,8 +319,11 @@ export class Screen {
     const current = await this.sample(io, !!previous.lines);
     if (difference(previous, current) > 0.045) return { ...evidence(current), stop: '画面已变化，未操作。请按新图定位' };
     let next;
-    if (name === 'tap') {
-      next = await this.click(io, current, first && typeof first === 'object' ? first : { x: first, y: args[1] });
+    if (name === 'tap' || name === 'rightClick') {
+      const object = first && typeof first === 'object';
+      if (object ? args.length !== 1 : args.length !== 2) throw new Error('请传入 (x,y) 或 {x,y,button} 点击参数。');
+      const coords = object ? first : { x: first, y: args[1] };
+      next = await this.click(io, current, coords, name === 'rightClick' ? name : 'click');
     } else {
       // swipe 描述手指，向上划时看列表下方。scan 的方向则是浏览方向。
       const gesture = typeof first === 'string' ? { direction: first } : first || {};
