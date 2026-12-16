@@ -49,6 +49,40 @@ import Foundation
             invalid.save(defaults)
             precondition(ModelSettings.load(defaults).request == custom.request)
         }
+        // 旧版设置没有 openRouterID。升级和切换到 OpenRouter 后仍要保留之前的自定义地址。
+        let legacy = #"{"provider":"custom","customURL":"http://localhost:9011/v1","customID":"vision/test"}"#
+        defaults.set(Data(legacy.utf8), forKey: "modelSettings")
+        var router = ModelSettings.load(defaults)
+        precondition(router.request == custom.request && router.routerInput == "deepseek/deepseek-v4.1-flash")
+        router.provider = .openrouter
+        precondition(router.provider.keys?.absoluteString == "https://openrouter.ai/settings/keys")
+        precondition(router.provider.keyVariable == "OPENROUTER_API_KEY" && ModelProvider.custom.keyVariable == nil)
+        precondition(router.request == ["provider": "openrouter", "baseUrl": "https://openrouter.ai/api/v1",
+                                        "model": "deepseek/deepseek-v4.1-flash"])
+        let original = router
+        let sameURL = ModelSettings(provider: .custom, customURL: router.endpoint, customID: router.model)
+        precondition(router.account != sameURL.account && !router.canContinue(with: sameURL))
+        for option in OpenRouterModel.allCases {
+            router.routerInput = option.rawValue
+            precondition(router.issue == nil && router.account == original.account)
+            precondition(router.canContinue(with: original) == (option == .deepseek))
+        }
+        router.routerInput = "  vendor/vision:free  "
+        router.save(defaults)
+        var restored = ModelSettings.load(defaults)
+        precondition(restored.routerInput == "vendor/vision:free" && restored.request == router.request)
+        restored.provider = .custom
+        precondition(restored.request == custom.request)
+        for invalid in ["", "deepseek-flash", "vendor/", "v/foo?key=bad", "https://example.org/v1",
+                        "vendor/a\nb", "a/b:batch", "a/" + String(repeating: "x", count: 199)] {
+            router.routerInput = invalid
+            precondition(router.issue != nil)
+            router.save(defaults)
+            precondition(ModelSettings.load(defaults).model == "vendor/vision:free")
+        }
+        router.provider = .custom
+        router.save(defaults)
+        precondition(ModelSettings.load(defaults).openRouterID == nil)
         let app = Workspace(model: defaultModel)
         app.draft = .calculator
         var diagnostics = EventReader()

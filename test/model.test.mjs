@@ -8,6 +8,7 @@ import { runTask } from '../src/agent.mjs';
 import { CodeMode } from '../src/codemode.mjs';
 
 const custom = { provider: 'custom', model: 'vendor/fast-vision:latest', baseUrl: 'https://example.org/v1' };
+const router = { provider: 'openrouter', model: 'deepseek/deepseek-v4.1-flash', baseUrl: 'https://openrouter.ai/api/v1' };
 const fakeKey = { key: 'test-token.without-prefix', source: 'test' };
 
 function streamResponse(model, { name = 'check_color', args = { color: 'blue' }, text } = {}) {
@@ -73,6 +74,37 @@ test('命令行覆盖自定义服务地址时不沿用旧地址的密钥，等�
   }
 });
 
+test('OpenRouter 固定官方地址，命令行支持默认模型、完整 ID 和路由后缀', () => {
+  const profile = (args, env = {}) => modelProfile(cliProfile(parse(['doctor', ...args]), env));
+  const select = ['--provider', 'openrouter'];
+  const env = { ZEROX_CU_PROVIDER: 'openrouter', ZEROX_CU_MODEL: 'google/gemini-3.8-flash' };
+  assert.equal(profile(select).baseUrl, router.baseUrl);
+  assert.equal(profile(select, { ZEROX_CU_MODEL: 'custom', ZEROX_CU_BASE_URL: custom.baseUrl }).model, router.model);
+  assert.equal(profile([], env).model, env.ZEROX_CU_MODEL);
+  assert.equal(profile(['--model', '  vendor/vision:free  '], env).model, 'vendor/vision:free');
+  assert.equal(profile(['--provider', 'openai'], env).model, 'gpt-5.4-mini');
+  assert.equal(profile([], { OPENROUTER_API_KEY: 'fake' }).provider, 'deepseek');
+  for (const model of ['', 'vendor', '/foo', 'vendor/', 'x/../y', 'x/y?key=t', 'x/y:batch',
+    'https://example.org', 'x/y\ntest', 'x/' + 'y'.repeat(199)]) {
+    assert.throws(() => profile([...select, '--model', model]), /OpenRouter/);
+  }
+  for (const baseUrl of [custom.baseUrl, router.baseUrl + '/other', 'https://openrouter.ai.example.org/api/v1']) {
+    assert.throws(() => profile([...select, '--base-url', baseUrl]), /OpenRouter/);
+    assert.throws(() => modelProfile({ ...router, baseUrl }), /OpenRouter/);
+  }
+});
+
+test('OpenRouter 密钥不与其他预设或相同地址的自定义服务混用', () => {
+  const env = { DEEPSEEK_API_KEY: 'sk-deepseek-example', OPENAI_API_KEY: 'other-token', ZEROX_CU_API_KEY: 'custom-token' };
+  const profile = modelProfile(router);
+  assert.throws(() => resolveAuth(profile, null, env), /OPENROUTER_API_KEY/);
+  const only = { OPENROUTER_API_KEY: 'router-token' };
+  assert.deepEqual(resolveAuth(profile, null, { ...env, ...only }), { source: 'OPENROUTER_API_KEY', key: 'router-token' });
+  assert.deepEqual(resolveAuth(profile, fakeKey, only), fakeKey);
+  assert.throws(() => resolveAuth(modelProfile({ ...router, provider: 'custom' }), null, only), /ZEROX_CU_API_KEY/);
+  assert.throws(() => resolveAuth(modelProfile({ provider: 'openai' }), null, only), /OPENAI_API_KEY/);
+});
+
 test('图形界面校验自定义模型并传递非 sk 密钥，体检与任务均使用同一接口', async () => {
   const modes = [];
   for (const mode of ['doctor', 'desktop', 'web']) {
@@ -89,14 +121,15 @@ test('图形界面校验自定义模型并传递非 sk 密钥，体检与任务�
   assert.deepEqual(modes, ['doctor', 'desktop', 'web']);
 });
 
-test('三种配置的 Pi 流式协议都发送图片与测试工具，禁止跟随重定向', async t => {
+test('四种配置的 Pi 流式协议都发送图片与测试工具，禁止跟随重定向', async t => {
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (url, opts) => {
     const payload = JSON.parse(opts.body);
     requests.push({ url, opts, payload });
     return streamResponse(payload.model);
   });
-  for (const [profile, auth] of [[{}, { key: 'sk-fake-test-only' }], [{ provider: 'openai' }, fakeKey], [custom, fakeKey]]) {
+  for (const [profile, auth] of [[{}, { key: 'sk-fake-test-only' }], [{ provider: 'openai' }, fakeKey],
+    [custom, fakeKey], [{ provider: 'openrouter' }, fakeKey]]) {
     const connection = connectModel(auth, profile);
     await testModel(connection, AbortSignal.timeout(5000));
     const { url, opts, payload } = requests.at(-1);
@@ -114,7 +147,48 @@ test('三种配置的 Pi 流式协议都发送图片与测试工具，禁止跟�
   assert.equal(requests[1].payload.reasoning_effort, 'none');
   assert.equal(requests[2].payload.max_tokens, 512);
   assert.ok(!('reasoning_effort' in requests[2].payload) && !('store' in requests[2].payload));
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, 4);
+  const routed = requests[3];
+  assert.equal(routed.payload.model, router.model);
+  assert.equal(routed.opts.headers.get('x-openrouter-title'), 'zerox-cu');
+  assert.equal(routed.opts.headers.get('http-referer'), 'https://github.com/ZeroxZhang/zerox-cu');
+  assert.equal(routed.payload.reasoning.effort, 'none');
+  assert.ok(!('thinking' in routed.payload) && !('reasoning_effort' in routed.payload));
+});
+
+test('OpenRouter 的推理参数按模型能力选择，其他模型沿用服务端默认值', async t => {
+  let payload;
+  t.mock.method(globalThis, 'fetch', async (_url, opts) => {
+    payload = JSON.parse(opts.body);
+    return streamResponse(payload.model, { text: 'ok' });
+  });
+  for (const [model, reasoning, effort] of [
+    [router.model, 'max', 'max'], ['google/gemini-3.8-flash', 'off', 'low'],
+    ['google/gemini-3.8-flash', 'high', 'medium'], ['openai/gpt-5.4-mini', 'max', 'xhigh'],
+    ['vendor/vision:free', 'high', undefined],
+  ]) {
+    const connection = connectModel(fakeKey, { ...router, model });
+    const result = await connection.stream(connection.model, {
+      messages: [{ role: 'user', content: 'test', timestamp: 123 }],
+    }, { reasoning }).result();
+    assert.equal(result.stopReason, 'stop');
+    assert.equal(payload.model, model);
+    assert.deepEqual(payload.reasoning, effort ? { effort } : undefined);
+  }
+});
+
+test('OpenRouter 鉴权和余额错误给出处理建议，不回显密钥和上游原文', async t => {
+  const connection = connectModel(fakeKey, router);
+  for (const [status, hint] of [[401, /API Key/], [402, /余额/], [404, /模型 ID/]]) {
+    const mock = t.mock.method(globalThis, 'fetch', async () =>
+      Response.json({ error: { code: status, message: fakeKey.key, metadata: { raw: 'private-data' } } }, { status }));
+    await assert.rejects(testModel(connection, AbortSignal.timeout(3000)), error => {
+      assert.match(error.message, hint);
+      assert.doesNotMatch(error.message, /without-prefix|private-data/);
+      return true;
+    });
+    mock.mock.restore();
+  }
 });
 
 test('测试工具不执行模型输出，不会把只会回复文字的接口标记为通过', async t => {
@@ -126,15 +200,16 @@ test('测试工具不执行模型输出，不会把只会回复文字的接口�
   }
 });
 
-test('自定义模型实际走 Pi Agent 工具循环，读取后把图片送回同一地址', async t => {
+for (const profile of [custom, router]) test(profile.provider + ' 走 Pi Agent 工具循环，读取后把图片送回同一地址', async t => {
   const messages = [];
-  const connection = connectModel(fakeKey, custom);
+  const connection = connectModel(fakeKey, profile);
   t.mock.method(globalThis, 'fetch', async (url, opts) => {
-    assert.equal(url, custom.baseUrl + '/chat/completions');
+    assert.equal(url, profile.baseUrl + '/chat/completions');
     const payload = JSON.parse(opts.body);
+    assert.equal(payload.model, profile.model);
     assert.deepEqual(payload.tools.map(x => x.function.name), ['run_script']);
     messages.push(payload.messages);
-    return streamResponse(custom.model, messages.length === 1 ?
+    return streamResponse(profile.model, messages.length === 1 ?
       { name: 'run_script', args: { script: 'return await cua("get_window_state",{pid:9,window_id:42})' } } :
       { text: '实际回读结果' });
   });

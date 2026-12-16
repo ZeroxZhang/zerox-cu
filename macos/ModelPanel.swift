@@ -29,7 +29,41 @@ struct ModelPanel: View {
     private var hint: String {
         if hasKey && !clear { return "已配置，留空继续使用。输入新密钥可替换" }
         if draft.provider == .custom { return draft.local ? "本机免密服务可留空" : "请输入此 API 地址专用的密钥" }
-        return draft.provider == .deepseek ? "留空自动查找 DeepSeek 凭据" : "留空使用 OPENAI_API_KEY"
+        if let variable = draft.provider.keyVariable, draft.provider != .deepseek { return "留空使用 " + variable }
+        return "留空自动查找 DeepSeek 凭据"
+    }
+
+    private var serviceLinks: some View {
+        HStack(spacing: 16) {
+            if let home = draft.provider.website { Link("官网 ↗", destination: home) }
+            if draft.provider == .openrouter, let catalog = URL(string: "https://openrouter.ai/models?input_modalities=image&supported_parameters=tools") {
+                Link("模型目录 ↗", destination: catalog)
+            }
+            if let docs = draft.provider.documentation { Link("API 文档 ↗", destination: docs) }
+            Spacer()
+            if let keys = draft.provider.keys { Link("获取 API Key ↗", destination: keys).fontWeight(.medium) }
+        }.tint(.blue)
+    }
+
+    private var routerSettings: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("模型 ID").font(.headline)
+                Spacer()
+                Menu("推荐模型") {
+                    ForEach(OpenRouterModel.allCases, id: \.rawValue) { option in
+                        Button(option.label) { draft.routerInput = option.rawValue }
+                    }
+                }.fixedSize()
+            }
+            TextField("厂商/模型", text: $draft.routerInput)
+                .textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced))
+                .accessibilityLabel("OpenRouter 模型 ID")
+            Text("可选推荐模型或粘贴支持看图、流式响应和工具调用的模型 ID。OpenRouter 会把请求转发给上游服务商。")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Divider()
+            serviceLinks
+        }.panelStyle(15)
     }
 
     var body: some View {
@@ -44,7 +78,9 @@ struct ModelPanel: View {
                 clear = false
                 failure = nil
             }
-            if draft.provider == .custom {
+            if draft.provider == .openrouter {
+                routerSettings
+            } else if draft.provider == .custom {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("OpenAI 兼容接口").font(.headline)
                     Text("选择支持图片输入、流式响应和工具调用的快速模型。只向信任的服务提供密钥和窗口内容。")
@@ -75,12 +111,7 @@ struct ModelPanel: View {
                             "支持图片输入和工具调用，适合需要快速响应的桌面任务。")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Divider()
-                    HStack(spacing: 16) {
-                        if let home = draft.provider.website { Link("官网 ↗", destination: home) }
-                        if let docs = draft.provider.documentation { Link("API 文档 ↗", destination: docs) }
-                        Spacer()
-                        if let keys = draft.provider.keys { Link("获取 API Key ↗", destination: keys).fontWeight(.medium) }
-                    }.tint(.blue)
+                    serviceLinks
                 }.panelStyle(15)
             }
             VStack(alignment: .leading, spacing: 8) {

@@ -2,6 +2,7 @@
 const presets = {
   deepseek: { model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com', title: 'DeepSeek V4.1 Flash' },
   openai: { model: 'gpt-5.4-mini', baseUrl: 'https://api.openai.com/v1', title: 'GPT-5.4 mini' },
+  openrouter: { model: 'deepseek/deepseek-v4.1-flash', baseUrl: 'https://openrouter.ai/api/v1' },
 };
 
 export function environmentProfile(env = process.env) {
@@ -12,8 +13,19 @@ export function environmentProfile(env = process.env) {
 export function modelProfile(input = {}) {
   const provider = input?.provider ?? 'deepseek';
   if (provider !== 'custom') {
-    if (!Object.hasOwn(presets, provider) || typeof provider !== 'string') throw new Error('请选择 deepseek、openai 或 custom。');
+    if (typeof provider !== 'string' || !Object.hasOwn(presets, provider)) throw new Error('请选择 deepseek、openai、openrouter 或 custom。');
     const preset = presets[provider];
+    if (provider === 'openrouter') {
+      if (input.baseUrl != null && input.baseUrl !== preset.baseUrl) {
+        throw new Error('OpenRouter 仅使用 https://openrouter.ai/api/v1。其他地址请选 custom 并单独设置密钥。');
+      }
+      const model = input.model === undefined ? preset.model : typeof input.model === 'string' ? input.model.trim() : '';
+      if (model.length > 200 || !/^~?[\w][\w.-]*\/[\w][\w.+-]*(?::[\w.+-]+)*$/.test(model)) {
+        throw new Error('请从 OpenRouter 模型目录复制完整模型 ID，例如 ' + preset.model + '。');
+      }
+      if (model.split(':').includes('batch')) throw new Error('批处理模型无法实时调用工具，请选择支持流式响应的 OpenRouter 模型。');
+      return { provider, model, baseUrl: preset.baseUrl, title: 'OpenRouter · ' + model };
+    }
     const alias = provider === 'deepseek' && input.model === 'deepseek-v4.1-flash';
     if ((input.baseUrl && input.baseUrl !== preset.baseUrl) || (input.model && !alias && input.model !== preset.model)) {
       throw new Error('官方预设使用固定的 API 地址和模型，其他服务请选 custom 并单独设置密钥。');

@@ -37,7 +37,7 @@ export function resolveAuth(profile, auth, env = process.env, home = homedir()) 
     const { key, source } = credentials(env, home);
     return { key: validateKey(key, profile.provider), source };
   }
-  const source = profile.provider === 'openai' ? 'OPENAI_API_KEY' : 'ZEROX_CU_API_KEY';
+  const source = { openai: 'OPENAI_API_KEY', openrouter: 'OPENROUTER_API_KEY', custom: 'ZEROX_CU_API_KEY' }[profile.provider];
   const key = validateKey(env[source], profile.provider);
   if (key && profile.provider === 'custom' && env.ZEROX_CU_BASE_URL) {
     const configured = modelProfile({ ...profile, baseUrl: env.ZEROX_CU_BASE_URL });
@@ -50,21 +50,30 @@ export function resolveAuth(profile, auth, env = process.env, home = homedir()) 
   throw new Error('缺少 API Key，请在「模型接入」中填写，或设置 ' + source + '。');
 }
 
+// OpenRouter 的推理参数因模型而异。只为已核实的选项设置强度，手动输入的其他 ID 沿用服务端默认值。
+const miniThinking = { off: 'none', low: 'low', high: 'high', max: 'xhigh' };
+const routerThinking = new Map([
+  ['deepseek/deepseek-v4.1-flash', { off: 'none', low: 'low', high: 'high', max: 'max' }],
+  ['openai/gpt-5.4-mini', miniThinking],
+  ['google/gemini-3.8-flash', { off: 'low', low: 'low', high: 'medium', max: 'high' }],
+]);
+
 function compatibleProvider({ provider, model, baseUrl, title }) {
   const openai = provider === 'openai';
+  const router = provider === 'openrouter';
+  const thinkingLevelMap = openai ? miniThinking : router ? routerThinking.get(model) : undefined;
   return createProvider({
     id: provider, name: title, baseUrl, api: openAICompletionsApi(),
     // 凭据由本应用明确提供，禁止 SDK 从其他服务的环境变量推断。
     auth: { apiKey: { name: title, resolve: async () => ({ auth: {} }) } },
     models: [{
       id: model, name: title, api: 'openai-completions', provider, baseUrl,
-      input: ['text', 'image'], reasoning: openai, ...(openai && {
-        thinkingLevelMap: { off: 'none', low: 'low', high: 'high', max: 'xhigh' },
-      }),
+      input: ['text', 'image'], reasoning: !!thinkingLevelMap, thinkingLevelMap,
       contextWindow: openai ? 400000 : 32768, maxTokens: 8192,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      compat: { supportsStore: openai, supportsReasoningEffort: openai, supportsDeveloperRole: openai,
-        supportsUsageInStreaming: openai, supportsStrictMode: openai,
+      compat: { supportsStore: openai, supportsReasoningEffort: !!thinkingLevelMap, supportsDeveloperRole: openai,
+        ...(router && { thinkingFormat: 'openrouter' }),
+        supportsUsageInStreaming: openai || router, supportsStrictMode: openai,
         maxTokensField: openai ? 'max_completion_tokens' : 'max_tokens' },
     }],
   });
@@ -81,6 +90,9 @@ export function connectModel(auth, config = {}) {
   }
   const apiOptions = {
     apiKey: key || 'local', timeoutMs: 120_000, maxRetries: 3, maxRetryDelayMs: 45_000,
+    ...(profile.provider === 'openrouter' && {
+      identity: { attribution: { name: 'zerox-cu', url: 'https://github.com/ZeroxZhang/zerox-cu' } },
+    }),
     // 自定义服务也只能收到明确交给该服务的密钥。阻止 307/308 转发任务或截图。
     fetch: (request, options = {}) => {
       const url = new URL(request instanceof Request ? request.url : request);
@@ -105,6 +117,21 @@ export function connectModel(auth, config = {}) {
   };
 }
 
+// OpenRouter 可能在错误元数据中附带上游响应。常见问题只显示状态码和处理建议。
+export function modelFailure(connection, error) {
+  const message = (connection.redact ?? clean)(error || '模型请求失败。');
+  if (connection.model.provider !== 'openrouter') return message;
+  const status = message.match(/^(\d{3})\b/)?.[1];
+  const hint = {
+    401: '请检查 OpenRouter API Key 是否有效。',
+    402: '请检查 OpenRouter 余额和密钥的消费限额。',
+    403: '请求被拒绝，请检查 OpenRouter 的密钥权限和模型访问策略。',
+    404: '请核对完整模型 ID，并确认账号允许使用支持图片和工具调用的上游服务。',
+    429: '请求受限，请稍后再试或检查 OpenRouter 的速率限制。',
+  }[status];
+  return hint ? 'OpenRouter ' + status + ' · ' + hint : message;
+}
+
 // 发送一张固定的纯色测试图。只校验 tool call 结构，绝不执行探针返回的代码或调用驱动。
 export async function testModel(connection, signal) {
   const result = await connection.stream(connection.model, {
@@ -118,7 +145,7 @@ export async function testModel(connection, signal) {
     } }],
   }, { signal, maxTokens: 512 }).result();
   signal?.throwIfAborted();
-  if (result.stopReason === 'error') throw new Error(connection.redact(result.errorMessage || '模型请求失败。'));
+  if (result.stopReason === 'error') throw new Error(modelFailure(connection, result.errorMessage));
   const calls = result.content.filter(x => x.type === 'toolCall');
   if (result.stopReason !== 'toolUse' || calls.length !== 1 || calls[0].name !== 'check_color' ||
       calls[0].arguments?.color !== 'blue') {

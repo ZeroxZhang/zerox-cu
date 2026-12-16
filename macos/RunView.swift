@@ -136,10 +136,11 @@ struct RunView: View {
 
     @ViewBuilder private var composer: some View {
         VStack(spacing: 8) {
-            if run.canContinue && run.profile.account != app.model.account {
+            if run.canContinue && !run.profile.canContinue(with: app.model) {
                 HStack {
-                    Text("服务地址已更换。切回 " + run.profile.destination + " 后可继续原对话。")
-                        .font(.callout).foregroundStyle(.secondary)
+                    Text("切回 " + (run.profile.provider == .openrouter ? run.profile.title : run.profile.destination) + " 后可继续原对话。")
+                        .font(.callout).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
+                        .help(run.profile.model)
                     Spacer()
                     Button("模型接入") { app.panel = .model }
                     Button("新建任务") { app.prepare() }

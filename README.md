@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">zerox-cu</h1>
 <p align="center">
-  <a href="#zh">中文</a> · <a href="#en">English</a> · <a href="https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.3.0/zerox-cu-1.3.0-macos-universal.zip">下载 Mac 版 / Download</a> · <a href="docs/AGENT_INSTALL.md">Agent 安装指南 / Agent install</a> · <a href="#demo">演示 / Demo</a>
+  <a href="#zh">中文</a> · <a href="#en">English</a> · <a href="https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.4.0/zerox-cu-1.4.0-macos-universal.zip">下载 Mac 版 / Download</a> · <a href="docs/AGENT_INSTALL.md">Agent 安装指南 / Agent install</a> · <a href="#demo">演示 / Demo</a>
 </p>
 <p align="center">
   说出任务，让 Mac 操作桌面应用、网页和 iPhone 镜像。<br>
@@ -11,17 +11,17 @@
 </p>
 
 <p align="center">
-  <a href="package.json"><img alt="Version 1.3.0" src="https://img.shields.io/badge/version-1.3.0-25272A?style=flat-square"></a>
+  <a href="package.json"><img alt="Version 1.4.0" src="https://img.shields.io/badge/version-1.4.0-25272A?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-218754?style=flat-square"></a>
   <a href="macos/resources/Info.plist"><img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-25272A?style=flat-square"></a>
-  <a href="https://github.com/ZeroxZhang/zerox-cu/releases/tag/v1.3.0"><img alt="Universal macOS" src="https://img.shields.io/badge/Mac-Apple%20silicon%20%2B%20Intel-43474C?style=flat-square"></a>
+  <a href="https://github.com/ZeroxZhang/zerox-cu/releases/tag/v1.4.0"><img alt="Universal macOS" src="https://img.shields.io/badge/Mac-Apple%20silicon%20%2B%20Intel-43474C?style=flat-square"></a>
   <a href="https://github.com/ZeroxZhang/zerox-cu/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/ZeroxZhang/zerox-cu?style=flat-square&amp;color=25272A"></a>
   <a href="https://github.com/ZeroxZhang/zerox-cu/forks"><img alt="GitHub forks" src="https://img.shields.io/github/forks/ZeroxZhang/zerox-cu?style=flat-square&amp;color=43474C"></a>
 </p>
 
 <p align="center">
-  <a href="#install-zh">安装和打开</a> · <a href="#install-en">Install and open</a> · <a href="https://github.com/ZeroxZhang/zerox-cu/releases/tag/v1.3.0">v1.3.0 发布说明 / Release notes</a><br>
-  <sub>内置 Node.js，应用内安装驱动、开启权限引导、设置模型。<br>Bundled Node.js, in-app driver installation, permission guidance and model setup.</sub>
+  <a href="#install-zh">安装和打开</a> · <a href="#install-en">Install and open</a> · <a href="https://github.com/ZeroxZhang/zerox-cu/releases/tag/v1.4.0">v1.4.0 发布说明 / Release notes</a><br>
+  <sub>内置 Node.js，可在应用内安装驱动、检查权限，接入 DeepSeek、OpenAI、OpenRouter 或自定义服务。<br>Bundled Node.js, in-app driver installation, permission checks and support for DeepSeek, OpenAI, OpenRouter and custom endpoints.</sub>
 </p>
 
 <p align="center">
@@ -53,7 +53,7 @@ zerox-cu 是一个原生 macOS 应用。用中文描述目标，所选多模态�
 
 ### 安装和打开
 
-**直接下载** [zerox-cu 1.3.0 通用版 ZIP](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.3.0/zerox-cu-1.3.0-macos-universal.zip) · [SHA-256 校验文件](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.3.0/SHA256SUMS) · [给 Agent 的完整安装指南和命令](docs/AGENT_INSTALL.md#zh)
+**直接下载** [zerox-cu 1.4.0 通用版 ZIP](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.4.0/zerox-cu-1.4.0-macos-universal.zip) · [SHA-256 校验文件](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.4.0/SHA256SUMS) · [给 Agent 的完整安装指南和命令](docs/AGENT_INSTALL.md#zh)
 
 1. 使用 macOS 14 或更高版本。解压后把 `zerox-cu.app` 拖到「应用程序」，双击打开。Apple 芯片和 Intel Mac 共用一个安装包，已内置 Node.js 和 npm 依赖。以后也可用 Spotlight 搜索 `zerox-cu`，或运行 `open /Applications/zerox-cu.app`。
 2. **首次打开**时，此版本使用本地签名，未经过 Apple 公证。如果系统提示无法验证开发者，请先确认下载来源并核对 SHA-256，再按 [Apple 指南](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)在「系统设置 → 隐私与安全性」中选择「仍要打开」。如果校验不符或系统提示恶意软件，请停止安装。
@@ -63,7 +63,7 @@ zerox-cu 是一个原生 macOS 应用。用中文描述目标，所选多模态�
 
 **让 Agent 代装**时，可以直接把这句话发给它。
 
-> 请按 [zerox-cu 的 Agent 安装指南](https://github.com/ZeroxZhang/zerox-cu/blob/v1.3.0/docs/AGENT_INSTALL.md) 安装并打开应用，核对版本、驱动和权限，保留已有安装。遇到系统授权和输入密钥时让我亲自处理。
+> 请按 [zerox-cu 的 Agent 安装指南](https://github.com/ZeroxZhang/zerox-cu/blob/v1.4.0/docs/AGENT_INSTALL.md) 安装并打开应用，核对版本、驱动和权限，保留已有安装。遇到系统授权和输入密钥时让我亲自处理。
 
 ### 选择模型
 
@@ -73,11 +73,16 @@ zerox-cu 是一个原生 macOS 应用。用中文描述目标，所选多模态�
 | --- | --- | --- |
 | DeepSeek V4.1 Flash，默认推荐 | `deepseek-flash` | [获取密钥](https://platform.deepseek.com/api_keys) · [官方模型名](https://api-docs.deepseek.com/zh-cn/) |
 | GPT-5.4 mini | `gpt-5.4-mini` | [获取密钥](https://platform.openai.com/api-keys) · [模型文档](https://developers.openai.com/api/docs/models/gpt-5.4-mini) |
+| OpenRouter | 默认 `deepseek/deepseek-v4.1-flash`，可更换 | [获取密钥](https://openrouter.ai/settings/keys) · [模型目录](https://openrouter.ai/models?input_modalities=image&supported_parameters=tools) · [API 文档](https://openrouter.ai/docs/quickstart) |
 | 自定义 | 服务商提供的模型 ID | 需要 OpenAI Chat Completions、流式响应、图片输入和工具调用 |
+
+**使用 OpenRouter** 时，在「设置 → 模型接入」选择「OpenRouter」，填入 OpenRouter 的 API Key。应用已固定使用 `https://openrouter.ai/api/v1`。在「推荐模型」里可选 [DeepSeek V4.1 Flash](https://openrouter.ai/deepseek/deepseek-v4.1-flash)、[Gemini 3.8 Flash](https://openrouter.ai/google/gemini-3.8-flash) 或 [GPT-5.4 mini](https://openrouter.ai/openai/gpt-5.4-mini)。也可以从模型目录复制完整的 `厂商/模型` ID。选择支持图片输入、流式响应和工具调用的模型，再点「应用并测试」验证。批处理模型无法用于实时任务。
+
+OpenRouter 会把请求路由到上游服务商。更换 OpenRouter 模型可以沿用同一个密钥，继续旧对话需要切回原模型 ID。如果曾用「自定义」接入 OpenRouter，原配置仍保留，首次切换到新预设时需要单独提供密钥。
 
 自定义服务填写 Base URL、模型 ID 和专用 API Key。例如本机服务的地址可以是 `http://127.0.0.1:1234/v1`，实际端口和模型 ID 由服务决定。本机免密服务可留空。远程地址必须使用 HTTPS，不能在 URL 中夹带凭据、查询参数或片段。切换服务地址后，旧对话需要切回原地址才能追问。
 
-新输入的密钥默认只在本次打开期间使用，也可以勾选保存到 macOS 钥匙串。没有手动提供密钥时，DeepSeek 按顺序检查 `DEEPSEEK_API_KEY`、`~/.dsh/.credentials.yaml` 和 `~/.pi/agent/auth.json`，OpenAI 检查 `OPENAI_API_KEY`。应用不会修改这些文件，也不会把官方凭据自动带到自定义地址。从访达打开时，终端中设置的环境变量可能不可见，直接在「模型接入」中填写即可。
+新输入的密钥默认只在本次打开期间使用，也可以勾选保存到 macOS 钥匙串。没有手动提供密钥时，DeepSeek 按顺序检查 `DEEPSEEK_API_KEY`、`~/.dsh/.credentials.yaml` 和 `~/.pi/agent/auth.json`，OpenAI 检查 `OPENAI_API_KEY`，OpenRouter 检查 `OPENROUTER_API_KEY`。应用不会修改这些文件，也不会把官方凭据自动带到自定义地址。从访达打开时，终端中设置的环境变量可能不可见，直接在「模型接入」中填写即可。
 
 ### 开始任务与后台操作
 
@@ -131,16 +136,16 @@ zerox-cu 是一个原生 macOS 应用。用中文描述目标，所选多模态�
 已有 Git 和 Xcode Command Line Tools 时，可以在终端执行下方命令。完整流程和无工具链时的处理见 [Agent 安装指南](docs/AGENT_INSTALL.md#source)。
 
 ```bash
-git clone --depth 1 --branch v1.3.0 https://github.com/ZeroxZhang/zerox-cu.git
+git clone --depth 1 --branch v1.4.0 https://github.com/ZeroxZhang/zerox-cu.git
 cd zerox-cu
 bash macos/install.sh
 ```
 
-脚本默认构建到 `~/Applications/zerox-cu.app` 并打开。缺少 Node.js 22.19+ 或 npm 时会下载、校验临时 Node.js，并在临时副本中按锁文件安装依赖。缺少 Swift 工具链时会请求系统安装，完成后重新运行脚本。用 `--check` 只检查，`--no-open` 只安装，`--skip-driver` 稍后安装驱动。已有文件不会被覆盖，可用 `--app "$HOME/Applications/zerox-cu-1.3.0.app"` 指定新路径。
+脚本默认构建到 `~/Applications/zerox-cu.app` 并打开。缺少 Node.js 22.19+ 或 npm 时会下载、校验临时 Node.js，并在临时副本中按锁文件安装依赖。缺少 Swift 工具链时会请求系统安装，完成后重新运行脚本。用 `--check` 只检查，`--no-open` 只安装，`--skip-driver` 稍后安装驱动。已有文件不会被覆盖，可用 `--app "$HOME/Applications/zerox-cu-1.4.0.app"` 指定新路径。
 
 ### 执行与复用
 
-新安装默认用「极速」，对内置预设关闭深度思考。自定义模型沿用服务端推理设置。「快速」保留轻量推理。「标准」和「深入」保留最近三张截图，适合需要更多上下文的任务。侧栏最多保留本次打开期间的 20 个对话，追问会附带当前对话最近 8 轮的文字摘录。
+新安装默认用「极速」。DeepSeek V4.1 Flash 和 GPT-5.4 mini 在「极速」关闭深度思考，「快速」保留轻量推理。通过 OpenRouter 使用 Gemini 3.8 Flash 时，这两档均使用低强度推理。其他 OpenRouter 模型和自定义服务沿用服务端推理设置。「标准」和「深入」保留最近三张截图，适合需要更多上下文的任务。侧栏最多保留本次打开期间的 20 个对话，追问会附带当前对话最近 8 轮的文字摘录。
 
 [SwiftUI 界面](macos/) 通过本机管道接收 AG-UI 事件。Pi Agent 只向模型开放 [`run_script`](src/agent.mjs) 一个工具。模型在 pi-codemode 的 QuickJS 沙箱里编写 JavaScript，把观察、操作和核验放在一起执行。沙箱无法直接访问 Node.js、网络或 API 密钥。长任务用 `plan`、`reflect` 跟踪进展。遇到限流或短暂断线时会退避重试，点击或输入结果不明时先回读，避免重复操作。
 
@@ -179,7 +184,16 @@ zerox-cu tools
 
 下载版也能直接使用[内置 CLI](docs/AGENT_INSTALL.md#release)。网页命令默认使用 `--browser system`，需要独立窗口时执行 `zerox-cu web --browser isolated https://www.apple.com.cn "查看 MacBook Pro 起售价"`。`zerox-cu setup` 安装缺失的驱动。`doctor --json` 分项报告系统、驱动、权限、模型配置和沙箱。`doctor --request-permissions` 触发系统提示，`doctor --live` 另测所选模型。退出码 0 表示通过，2 表示权限不全，1 表示有其他错误。用 `Ctrl+C` 停止任务。
 
-CLI 默认使用 DeepSeek。OpenAI 预设使用 `--provider openai` 和 `OPENAI_API_KEY`。自定义接口使用 `--provider custom --base-url URL --model ID`，或设置 `ZEROX_CU_PROVIDER`、`ZEROX_CU_BASE_URL`、`ZEROX_CU_MODEL`。密钥从 `ZEROX_CU_API_KEY` 读取，不要放进命令行参数。若同时设置了 `ZEROX_CU_BASE_URL`，临时改用不同地址前需要一起更新地址和密钥。CLI 不读取图形界面的钥匙串和服务偏好。以下为本机免密服务示例，模型 ID 和端口需要替换。
+CLI 默认使用 DeepSeek。OpenAI 预设使用 `--provider openai` 和 `OPENAI_API_KEY`。CLI 不读取图形界面的钥匙串和服务偏好。请通过环境变量提供密钥，避免写入命令行参数。
+
+使用 OpenRouter 时，先在当前终端配置 `OPENROUTER_API_KEY`，再传入 `--provider openrouter`。省略 `--model` 时使用 `deepseek/deepseek-v4.1-flash`。也可以设置 `ZEROX_CU_PROVIDER=openrouter` 和 `ZEROX_CU_MODEL`。下方命令仅做本机检查，添加 `--live` 才会发送测试图并可能产生费用。
+
+```bash
+zerox-cu doctor --provider openrouter --json
+zerox-cu doctor --provider openrouter --model google/gemini-3.8-flash --json
+```
+
+自定义接口使用 `--provider custom --base-url URL --model ID`，或设置 `ZEROX_CU_PROVIDER`、`ZEROX_CU_BASE_URL`、`ZEROX_CU_MODEL`。密钥从 `ZEROX_CU_API_KEY` 读取。若同时设置了 `ZEROX_CU_BASE_URL`，临时改用不同地址前需要一起更新地址和密钥。以下为本机免密服务示例，模型 ID 和端口需要替换。
 
 ```bash
 zerox-cu doctor --live --provider custom --base-url http://127.0.0.1:1234/v1 --model vision-model
@@ -205,7 +219,7 @@ zerox-cu is a native macOS app. Describe a goal and your chosen multimodal model
 
 ### Install and open
 
-**Download** [zerox-cu 1.3.0 universal ZIP](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.3.0/zerox-cu-1.3.0-macos-universal.zip) · [SHA-256 checksums](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.3.0/SHA256SUMS) · [Full Agent installation guide and commands](docs/AGENT_INSTALL.md#en)
+**Download** [zerox-cu 1.4.0 universal ZIP](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.4.0/zerox-cu-1.4.0-macos-universal.zip) · [SHA-256 checksums](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.4.0/SHA256SUMS) · [Full Agent installation guide and commands](docs/AGENT_INSTALL.md#en)
 
 1. On macOS 14 or later, unzip and drag `zerox-cu.app` to Applications, then double-click it. The same download works on Apple silicon and Intel Macs and bundles Node.js and npm dependencies. Reopen with Spotlight or `open /Applications/zerox-cu.app`.
 2. **First launch** may show a warning because this build is ad hoc signed and has no Apple notarization. If macOS cannot verify the developer, check the source and SHA-256 first, then follow [Apple’s instructions](https://support.apple.com/en-us/102445) for Open Anyway in System Settings → Privacy & Security. Stop if the checksum differs or macOS reports malware.
@@ -215,7 +229,7 @@ zerox-cu is a native macOS app. Describe a goal and your chosen multimodal model
 
 **To delegate installation**, send this to your agent.
 
-> Follow [the zerox-cu Agent installation guide](https://github.com/ZeroxZhang/zerox-cu/blob/v1.3.0/docs/AGENT_INSTALL.md#en) to install and open the app. Check the version, driver and permissions. Preserve existing installations and let me handle system approvals and key entry.
+> Follow [the zerox-cu Agent installation guide](https://github.com/ZeroxZhang/zerox-cu/blob/v1.4.0/docs/AGENT_INSTALL.md#en) to install and open the app. Check the version, driver and permissions. Preserve existing installations and let me handle system approvals and key entry.
 
 ### Choose a model
 
@@ -225,11 +239,16 @@ Desktop tasks process images and call tools repeatedly. Start with a fast multim
 | --- | --- | --- |
 | DeepSeek V4.1 Flash, recommended default | `deepseek-flash` | [Get a key](https://platform.deepseek.com/api_keys) · [Official model name](https://api-docs.deepseek.com/) |
 | GPT-5.4 mini | `gpt-5.4-mini` | [Get a key](https://platform.openai.com/api-keys) · [Model docs](https://developers.openai.com/api/docs/models/gpt-5.4-mini) |
+| OpenRouter | Defaults to `deepseek/deepseek-v4.1-flash`, editable | [Get a key](https://openrouter.ai/settings/keys) · [Model catalog](https://openrouter.ai/models?input_modalities=image&supported_parameters=tools) · [API docs](https://openrouter.ai/docs/quickstart) |
 | Custom | Your provider's model ID | OpenAI Chat Completions with streaming, images and tool calls |
+
+**To use OpenRouter**, choose OpenRouter in Settings → Model Setup and enter your OpenRouter API key. The endpoint is fixed at `https://openrouter.ai/api/v1`. Choose [DeepSeek V4.1 Flash](https://openrouter.ai/deepseek/deepseek-v4.1-flash), [Gemini 3.8 Flash](https://openrouter.ai/google/gemini-3.8-flash) or [GPT-5.4 mini](https://openrouter.ai/openai/gpt-5.4-mini) under Recommended Models (推荐模型), or paste a full `vendor/model` ID from the catalog. Choose a model with image input, streaming and tool calling, then click Apply and Test to verify it. Batch models cannot run interactive tasks.
+
+OpenRouter routes requests to upstream providers. You can reuse one OpenRouter key across models. Switch back to the original model ID to resume a conversation. If you used OpenRouter through Custom, your custom settings remain available. Supply a separate key entry the first time you switch to the OpenRouter preset.
 
 For a custom service, enter a Base URL, model ID and dedicated API key. A local server might use `http://127.0.0.1:1234/v1`. Replace the port and model ID with your server's values. Local servers without authentication can use a blank key. Remote endpoints require HTTPS. Keep credentials, query strings and fragments out of the URL. To continue an old conversation after switching endpoints, switch back to the original service.
 
-New keys expire when the app quits unless you choose macOS Keychain storage. Without a manually supplied key, DeepSeek checks `DEEPSEEK_API_KEY`, `~/.dsh/.credentials.yaml` and `~/.pi/agent/auth.json` in order. OpenAI checks `OPENAI_API_KEY`. The app leaves those files unchanged and keeps official credentials separate from custom endpoints. Finder launches may lack shell environment variables. In that case, enter the key in Model Setup.
+New keys expire when the app quits unless you choose macOS Keychain storage. Without a manually supplied key, DeepSeek checks `DEEPSEEK_API_KEY`, `~/.dsh/.credentials.yaml` and `~/.pi/agent/auth.json` in order. OpenAI checks `OPENAI_API_KEY` and OpenRouter checks `OPENROUTER_API_KEY`. The app leaves those files unchanged and keeps official credentials separate from custom endpoints. Finder launches may lack shell environment variables. In that case, enter the key in Model Setup.
 
 ### Start a task and keep working
 
@@ -283,16 +302,16 @@ The first comparison changes both the software version and reasoning setting, so
 With Git and Xcode Command Line Tools installed, run the commands below. See the [Agent guide](docs/AGENT_INSTALL.md#source) for toolchain setup and the full procedure.
 
 ```bash
-git clone --depth 1 --branch v1.3.0 https://github.com/ZeroxZhang/zerox-cu.git
+git clone --depth 1 --branch v1.4.0 https://github.com/ZeroxZhang/zerox-cu.git
 cd zerox-cu
 bash macos/install.sh
 ```
 
-The script builds and opens `~/Applications/zerox-cu.app`. If Node.js 22.19+ or npm is missing it downloads and verifies a temporary runtime. It installs locked dependencies in a temporary copy. If Swift tools are missing, it requests their installation. Rerun the script after the system installer finishes. Use `--check` for preflight, `--no-open` to skip launch or `--skip-driver` to install the driver later. Existing apps are preserved. Choose another path with `--app "$HOME/Applications/zerox-cu-1.3.0.app"`.
+The script builds and opens `~/Applications/zerox-cu.app`. If Node.js 22.19+ or npm is missing it downloads and verifies a temporary runtime. It installs locked dependencies in a temporary copy. If Swift tools are missing, it requests their installation. Rerun the script after the system installer finishes. Use `--check` for preflight, `--no-open` to skip launch or `--skip-driver` to install the driver later. Existing apps are preserved. Choose another path with `--app "$HOME/Applications/zerox-cu-1.4.0.app"`.
 
 ### Execution and reuse
 
-Fresh installs default to Turbo (极速), which disables extended reasoning for presets. Custom models use the server’s reasoning settings. Fast (快速) uses light reasoning. Standard (标准) and Deep (深入) keep the latest three images for tasks needing more context. The sidebar retains up to 20 conversations until you quit. Follow-ups include text excerpts from the last eight exchanges in the current conversation.
+Fresh installs default to Turbo (极速). For DeepSeek V4.1 Flash and GPT-5.4 mini, Turbo disables extended reasoning and Fast (快速) uses light reasoning. Gemini 3.8 Flash on OpenRouter uses low effort in both modes. Other OpenRouter models and custom services use the server’s reasoning settings. Standard (标准) and Deep (深入) keep the latest three images for tasks needing more context. The sidebar retains up to 20 conversations until you quit. Follow-ups include text excerpts from the last eight exchanges in the current conversation.
 
 The [SwiftUI app](macos/) receives AG-UI events over local pipes. Pi Agent exposes one tool to the model, [`run_script`](src/agent.mjs). The model writes JavaScript in the pi-codemode QuickJS sandbox to combine observation, action and verification. Scripts have no direct access to Node.js, the network or API keys. Long tasks track progress with `plan` and `reflect`. Rate limits and temporary connection errors use backoff. When the outcome of a click or text entry is uncertain, the agent reads the interface again to avoid repeating it.
 
@@ -331,7 +350,16 @@ zerox-cu tools
 
 The download includes a [bundled CLI](docs/AGENT_INSTALL.md#release). Web commands default to `--browser system`. To use an isolated window, run `zerox-cu web --browser isolated https://www.apple.com.cn "Find the starting price of a MacBook Pro"`. `zerox-cu setup` installs a missing driver. `doctor --json` checks the system, driver, permissions, model configuration and sandbox separately. `doctor --request-permissions` asks macOS to prompt. `doctor --live` also tests the selected model. Exit status 0 means success, 2 indicates missing permissions and 1 indicates another error. Press `Ctrl+C` to interrupt a task.
 
-The CLI defaults to DeepSeek. For OpenAI use `--provider openai` and `OPENAI_API_KEY`. For a custom service use `--provider custom --base-url URL --model ID`, or set `ZEROX_CU_PROVIDER`, `ZEROX_CU_BASE_URL` and `ZEROX_CU_MODEL`. Supply keys through `ZEROX_CU_API_KEY`. Keep them out of command arguments. If `ZEROX_CU_BASE_URL` is set, change both the URL and key when switching to another endpoint. The CLI does not read the app's Keychain entries or service preferences. Replace the model ID and port in this example for a local service without authentication.
+The CLI defaults to DeepSeek. For OpenAI use `--provider openai` and `OPENAI_API_KEY`. The CLI does not read the app’s Keychain entries or service preferences. Supply keys through environment variables and keep them out of command arguments.
+
+For OpenRouter, set `OPENROUTER_API_KEY` in the current shell and pass `--provider openrouter`. Omitting `--model` selects `deepseek/deepseek-v4.1-flash`. You can also set `ZEROX_CU_PROVIDER=openrouter` and `ZEROX_CU_MODEL`. Both checks below run locally. Add `--live` to send a test image, which may incur a charge.
+
+```bash
+zerox-cu doctor --provider openrouter --json
+zerox-cu doctor --provider openrouter --model google/gemini-3.8-flash --json
+```
+
+For a custom service use `--provider custom --base-url URL --model ID`, or set `ZEROX_CU_PROVIDER`, `ZEROX_CU_BASE_URL` and `ZEROX_CU_MODEL`. Supply the key through `ZEROX_CU_API_KEY`. If `ZEROX_CU_BASE_URL` is set, change both the URL and key when switching to another endpoint. Replace the model ID and port in this example for a local service without authentication.
 
 ```bash
 zerox-cu doctor --live --provider custom --base-url http://127.0.0.1:1234/v1 --model vision-model

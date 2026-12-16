@@ -49,8 +49,11 @@ struct Inspector: View {
                         ForEach(Reasoning.allCases) { option in Text(option.title).tag(option) }
                     }.pickerStyle(.segmented).labelsHidden().frame(width: 248)
                 }
-                if app.model.provider == .custom {
-                    Text("自定义模型沿用服务端推理设置。极速和快速模式仍在本机压缩上下文。")
+                if app.model.provider == .custom || (app.model.provider == .openrouter && OpenRouterModel(rawValue: app.model.model) == nil) {
+                    Text("当前模型沿用服务端推理设置。极速和快速模式仍在本机压缩上下文。")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                } else if app.model.provider == .openrouter && app.model.model == OpenRouterModel.gemini.rawValue {
+                    Text("Gemini 3.8 Flash 要求开启推理。极速和快速模式使用低强度推理，并在本机压缩上下文。")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 } else if app.reasoning == .off || app.reasoning == .low {
                     Text(app.reasoning == .off ? "极速模式关闭深度思考，在本机连续识别列表并核对操作结果。" : "快速模式保留轻量推理，在本机连续识别列表。")

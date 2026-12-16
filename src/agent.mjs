@@ -1,7 +1,7 @@
 import { Agent } from '@earendil-works/pi-agent-core';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { answerText, clean } from './model.mjs';
+import { answerText, clean, modelFailure } from './model.mjs';
 import { transient } from './queue.mjs';
 import { compact, userMessage } from './context.mjs';
 import { instructions, visualPlan, scanLimit } from './prompt.mjs';
@@ -101,7 +101,7 @@ export async function runTask({ runtime, connection, task, intent = task, signal
         try { await runtime.learn(); } catch (e) { log('任务已结束，保存工具模板失败。' + clean(e.message)); }
         return { answer, turns, ...runtime.stats };
       }
-      const error = clean(last.errorMessage || agent.state.errorMessage || '模型请求中断。');
+      const error = modelFailure(connection, last.errorMessage || agent.state.errorMessage || '模型请求中断。');
       const overflow = /context.{0,30}(length|exceed|window|limit)|too many tokens/i.test(error);
       if (recovery >= 2 || turns >= maxTurns || (!transient(error) && !overflow)) throw new Error(error);
       force = overflow;

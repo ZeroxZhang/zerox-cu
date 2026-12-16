@@ -134,9 +134,10 @@ final class EnginePipe {
         process.currentDirectoryURL = engine
         var allowed = ["HOME","USER","LOGNAME","TMPDIR","LANG","LC_ALL","__CF_USER_TEXT_ENCODING"]
         // GUI 自定义地址只使用用户在当前服务中主动提供的密钥。
-        if let profile = request["profile"] as? [String: String] {
-            if profile["provider"] == "deepseek" { allowed.append("DEEPSEEK_API_KEY") }
-            if profile["provider"] == "openai" { allowed.append("OPENAI_API_KEY") }
+        if (request["key"] as? String ?? "").isEmpty,
+           let profile = request["profile"] as? [String: String], let provider = profile["provider"],
+           let variable = ModelProvider(rawValue: provider)?.keyVariable {
+            allowed.append(variable)
         }
         var env = ProcessInfo.processInfo.environment.filter { allowed.contains($0.key) }
         env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"

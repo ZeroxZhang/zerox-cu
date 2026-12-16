@@ -402,7 +402,7 @@ final class Workspace: ObservableObject {
         let text = prior.reply.trimmingCharacters(in: .whitespacesAndNewlines)
         guard prior.id == selected, !isRunning, !testing, panel == nil, prior.canContinue,
               !text.isEmpty, text.utf16.count <= 32000, let answer = prior.answer else { return }
-        guard prior.profile.account == model.account else { panel = .model; return }
+        guard prior.profile.canContinue(with: model) else { panel = .model; return }
         guard requiredIssue == nil else { panel = .environment; return }
         let run = Run(Draft(mode: prior.draft.mode, url: prior.draft.url, task: text, browser: prior.draft.browser), profile: model)
         run.past = prior.past + [Exchange(id: prior.id, request: prior.draft.trimmed, response: answer)]
