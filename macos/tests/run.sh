@@ -7,7 +7,7 @@ export CLANG_MODULE_CACHE_PATH="${ZEROX_CU_MODULE_CACHE:-$temp/modules}"
 args=(-swift-version 5 -target "$(uname -m)-apple-macos14.0" -module-cache-path "$CLANG_MODULE_CACHE_PATH" -parse-as-library)
 xcrun swiftc "${args[@]}" -typecheck macos/*.swift
 xcrun swiftc -swift-version 5 -typecheck -module-cache-path "$CLANG_MODULE_CACHE_PATH" macos/resources/BackgroundWeb.swift
-xcrun swiftc "${args[@]}" macos/{Bridge,Workspace,ModelSettings}.swift macos/tests/Smoke.swift -o "$temp/Smoke"
+xcrun swiftc "${args[@]}" macos/{AgentInbox,AgentProtocol,AgentTransport,MCPServer,Bridge,Workspace,ModelSettings}.swift macos/tests/Smoke.swift macos/tests/AgentFlow.swift -o "$temp/Smoke"
 "$temp/Smoke"
 if [[ "${1:-}" == --background || "${1:-}" == --web ]]; then
   xcrun swiftc "${args[@]}" macos/tests/InputFixture.swift -o "$temp/InputFixture"

@@ -9,6 +9,7 @@ import { defaultBrowser, browserLaunch } from './system.mjs';
 import { Screen, screenMethods } from './screen.mjs';
 import { clean } from './model.mjs';
 import { backgroundArgs } from './input.mjs';
+import { checkDelegatedAction } from './delegation.mjs';
 
 const native = [
   'launch_app', 'list_apps', 'list_windows', 'get_window_state', 'click', 'double_click', 'right_click',
@@ -78,7 +79,8 @@ export class CodeMode {
   recent = [];
   traces = [];
   constructor({ driver, url, resume, mode = url || resume ? 'web' : 'desktop', task, canSee = true, recipes,
-    log = () => {}, verbose = false, emit, checkpoint, recovery, webOptions = {}, fast = false, vision, inputCheck }) {
+    log = () => {}, verbose = false, emit, checkpoint, recovery, webOptions = {}, fast = false, vision, inputCheck, delegation }) {
+    this.delegation = delegation;
     this.driver = driver;
     this.inputCheck = inputCheck;
     this.mode = mode;
@@ -87,6 +89,7 @@ export class CodeMode {
       this.browser = new Browser(resume?.href ?? url, fast, task, !!this.webWindow.picks);
     } else if (mode === 'desktop') {
       if (canSee) this.screen = new Screen(vision);
+      if (delegation) this.pendingWindows = new Set();
     } else throw new Error('不支持的任务模式。');
     this.canSee = canSee;
     this.fast = fast;
@@ -132,7 +135,8 @@ export class CodeMode {
     this.log(number + ' run_script' + (this.verbose ? ' ' + clean(JSON.stringify({ script })) : ''));
     let count = 0;
     let failed = false;
-    const allowed = this.browser ? [] : native.filter(n => this.driver.catalog.has(n));
+    const allowed = this.browser ? [] : native.filter(n => this.driver.catalog.has(n) &&
+      (!this.delegation?.readOnly || ['list_windows', 'list_apps', 'get_window_state', 'get_guide'].includes(n)));
 
     const dispatch = async (name, args, subSignal) => {
       subSignal.throwIfAborted();
@@ -164,9 +168,13 @@ export class CodeMode {
           this.stats.actions++;
           if (!this.pendingVerification) this.checkpoint?.({ number, pending: true });
           this.pendingVerification = true;
-          this.expected = { pid: args.pid, window_id: args.window_id, tab_id: args.tab_id };
+          const target = args.target ?? args;
+          if (this.pendingWindows) {
+            // 写入串行执行。未拿到启动 PID 之前，任何窗口都不能替代这次启动的回读。
+            this.pendingWindows.add(name === 'launch_app' ? 'launch' : target.pid + '/' + target.window_id);
+          } else this.expected = { pid: target.pid, window_id: target.window_id, tab_id: target.tab_id };
           // 同一脚本中操作前的截图不可充当操作后的依据。
-          if (args.tab_id || args.window_id) frames.delete(args.tab_id || (args.pid + '/' + args.window_id));
+          if (target.tab_id || target.window_id) frames.delete(target.tab_id || (target.pid + '/' + target.window_id));
           else frames.clear();
         } else this.stats.reads++;
         let raw;
@@ -199,11 +207,13 @@ export class CodeMode {
             frames.delete(ref);
             frames.set(ref, { type: 'image', data: frame.data, mimeType: frame.mimeType });
           }
-          if (name === 'launch_app' && data.pid) this.expected = { pid: data.pid };
-          const expected = this.expected || {};
-          const matches = (!expected.tab_id || expected.tab_id === args.tab_id) &&
-            (!expected.pid || expected.pid === args.pid) && (!expected.window_id || expected.window_id === args.window_id);
-          if (observation.has(name) && data?.mode !== 'bind' && ((frame && data?.screenshot_frame_valid !== false) || data?.tree_markdown ||
+          if (name === 'launch_app' && this.pendingWindows) {
+            if (!Number.isSafeInteger(data?.pid) || data.pid <= 0) throw new Error('启动后无法确定应用进程。');
+            this.pendingWindows.delete('launch');
+            this.pendingWindows.add(data.pid + '/*');
+          } else if (name === 'launch_app' && data.pid) this.expected = { pid: data.pid };
+          const observing = this.pendingWindows ? name === 'get_window_state' : observation.has(name);
+          if (observing && data?.mode !== 'bind' && ((frame && data?.screenshot_frame_valid !== false) || data?.tree_markdown ||
             data?.elements?.length || data?.page?.url || data?.verified || (typeof data === 'string' && data.length))) {
             this.observed = true;
             if (name === 'get_window_state' && frame && this.reviewing &&
@@ -211,6 +221,14 @@ export class CodeMode {
               this.reviewing = undefined;
               reviewScreen = undefined;
             }
+            const expected = this.expected || {};
+            if (this.pendingWindows) {
+              this.pendingWindows.delete(args.pid + '/' + args.window_id);
+              this.pendingWindows.delete(args.pid + '/*');
+            }
+            const matches = this.pendingWindows ? !this.pendingWindows.size :
+              (!expected.tab_id || expected.tab_id === args.tab_id) &&
+              (!expected.pid || expected.pid === args.pid) && (!expected.window_id || expected.window_id === args.window_id);
             if (matches) {
               if (this.pendingVerification) this.checkpoint?.({ number, pending: false });
               this.pendingVerification = false;
@@ -220,6 +238,10 @@ export class CodeMode {
           return data;
         } catch (e) {
           failed = true;
+          if (name === 'launch_app' && this.pendingWindows?.has('launch')) {
+            this.uncertainWrite = true;
+            this.blocked = '启动应用后无法确认目标进程，已停止。请核对实际窗口，勿重复启动。';
+          }
           if (write && /\b(minimized_or_hidden_window|user_busy)\b/i.test(e.message)) {
             this.blocked = /minimized_or_hidden_window/i.test(e.message) ?
               '目标窗口已最小化或隐藏，后台输入被拒绝。请展开目标窗口后重试，可以让其他窗口挡在前面。' :
@@ -239,6 +261,7 @@ export class CodeMode {
 
     const act = async (name, arg, subSignal, inScreen = false) => {
       const call = (method, params) => dispatch(method, params, subSignal);
+      checkDelegatedAction(this.delegation, !!this.browser, name, arg, process.ppid);
       if (this.browser) name = clickMethod(name, arg);
       else if (name === 'click' && arg?.button === 'right' && allowed.includes('right_click')) {
         name = 'right_click';

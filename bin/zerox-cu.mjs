@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import { realpathSync } from 'node:fs';
+import { spawn, execFileSync } from 'node:child_process';
+import { homedir } from 'node:os';
+import { join, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { httpUrl } from '../src/browser.mjs';
 import { installDriver } from '../src/installation.mjs';
@@ -13,6 +16,9 @@ const help = [
   '  zerox-cu web "在 Apple 中国官网查找最新的 MacBook Pro，查看起售价"',
   '  zerox-cu web https://www.apple.com.cn "查看 MacBook Pro 起售价"',
   '  zerox-cu desktop "打开计算器，计算 1234 × 5678"',
+  '  zerox-cu mcp [--app /绝对路径/zerox-cu.app]  通过本机 App 提供 stdio MCP 服务',
+  '  zerox-cu mcp-config codex|trae|antigravity|grok|deepseek [--app /绝对路径/zerox-cu.app]',
+  '                               输出接入片段，不修改其他 Agent 的配置',
   '  zerox-cu setup               安装并验证缺失的 Cua Driver，不覆盖已有应用',
   '  zerox-cu doctor [--json]     分别检查系统、引擎、驱动、权限和模型配置',
   '    --live                     测试图片输入和工具调用，不发送桌面内容',
@@ -40,6 +46,21 @@ function positive(s, name, limit) {
 }
 
 export function parse(argv) {
+  if (argv[0] === 'mcp' || argv[0] === 'mcp-config') {
+    const [mode, ...rest] = argv;
+    const opts = { mode };
+    if (mode === 'mcp-config') {
+      opts.client = rest.shift();
+      if (!['codex', 'trae', 'antigravity', 'grok', 'deepseek'].includes(opts.client)) {
+        throw new Error('请选择 codex、trae、antigravity、grok 或 deepseek。');
+      }
+    }
+    if (rest.length === 0) return opts;
+    if (rest.length === 2 && rest[0] === '--app' && isAbsolute(rest[1]) && rest[1].endsWith('.app')) {
+      return { ...opts, app: rest[1] };
+    }
+    throw new Error('MCP 仅接受 --app 和应用的绝对路径，不接受模型、密钥或任务参数。');
+  }
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
     help: { type: 'boolean', short: 'h' }, version: { type: 'boolean' },
     verbose: { type: 'boolean', short: 'v' }, quiet: { type: 'boolean', short: 'q' },
@@ -95,8 +116,63 @@ function printCheck(info) {
   }
 }
 
+export function findApp(explicit) {
+  const versioned = 'zerox-cu-' + pkg.version + '.app';
+  const bundled = fileURLToPath(new URL('../../../../', import.meta.url)).replace(/\/$/, '');
+  const candidates = explicit ? [explicit] : [bundled, join(homedir(), 'Applications', versioned),
+    join(homedir(), 'Applications/zerox-cu.app'), '/Applications/zerox-cu.app',
+    fileURLToPath(new URL('../build/zerox-cu.app', import.meta.url))];
+  for (const app of candidates) {
+    if (!app.endsWith('.app')) continue;
+    try {
+      const plist = join(app, 'Contents/Info.plist');
+      const read = name => execFileSync('/usr/bin/plutil', ['-extract', name, 'raw', '-o', '-', plist],
+        { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8', timeout: 3000 }).trim();
+      if (read('CFBundleIdentifier') === 'local.flash-cu.mac' && read('CFBundleShortVersionString') === pkg.version &&
+          read('CFBundleExecutable') === 'zerox-cu') return join(realpathSync(app), 'Contents/MacOS/zerox-cu');
+    } catch { /* 只尝试这一版本，不退回普通 CLI。 */ }
+  }
+  throw new Error('未找到 zerox-cu ' + pkg.version + ' App，请用 mcp --app 指定已安装的绝对路径。');
+}
+
+// 只生成片段。客户端直接使用 App 的原生 stdio 入口，不依赖外部 Node 或 PATH。
+export function mcpConfig(client, command) {
+  if (!isAbsolute(command) || /[\u0000-\u001f\u007f]/.test(command)) throw new Error('无效的应用路径。');
+  const server = { command, args: ['mcp'] };
+  const path = JSON.stringify(command);
+  if (client === 'codex') return '[mcp_servers.zerox_cu]\ncommand = ' + path + '\nargs = ["mcp"]';
+  // profile 的 cordis.patch.yml 需要 insert。裸 id 只更新已有插件，首次接入不会挂载。
+  if (client === 'deepseek') return [
+    '- insert:', '    - id: mcp-zerox-cu', "      name: '@deepseek-ai/dsh-mcp-client'", '      config:',
+    '        serverName: zerox_cu', '        transport: stdio', '        command: ' + path, '        args: ["mcp"]',
+  ].join('\n');
+  if (client === 'grok') server.type = 'stdio';
+  else if (!['trae', 'antigravity'].includes(client)) throw new Error('未知客户端。');
+  return JSON.stringify({ mcpServers: { zerox_cu: server } }, null, 2);
+}
+
+async function runMCP(app) {
+  const executable = findApp(app);
+  const child = spawn(executable, ['mcp'], { stdio: 'inherit',
+    env: { HOME: homedir(), PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: process.env.LANG } });
+  const stop = () => child.kill('SIGTERM');
+  process.once('SIGTERM', stop);
+  process.once('SIGINT', stop);
+  try {
+    await new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('exit', code => { process.exitCode = code ?? 1; resolve(); });
+    });
+  } finally {
+    process.removeListener('SIGTERM', stop);
+    process.removeListener('SIGINT', stop);
+  }
+}
+
 export async function main(argv) {
   const opts = parse(argv);
+  if (opts.mode === 'mcp') return runMCP(opts.app);
+  if (opts.mode === 'mcp-config') return console.log(mcpConfig(opts.client, findApp(opts.app)));
   if (opts.mode === 'version') return console.log('zerox-cu ' + pkg.version);
   if (opts.mode === 'help') return console.log(help);
   const controller = new AbortController();

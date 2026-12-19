@@ -69,6 +69,7 @@ struct Event: Decodable {
     var answer: String?
     var turns: Int?
     var model: String?
+    var provider: String?
     var source: String?
     var macOS, arch, driverPath, helpers: String?
     var sandbox: Bool?
@@ -87,6 +88,10 @@ struct Event: Decodable {
     var tabs: [WebTab]?
     var pending: Bool?
     var needsSelection: Bool?
+    var cleanupWarning: Bool?
+    var modelUsed: [String: String]?
+    var reportJSON: String?
+    var reads, actions: Int?
 }
 
 // 窗口消费标准 AG-UI 事件。只有收到 RUN_FINISHED 才把回答标记为已核实。

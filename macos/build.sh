@@ -24,6 +24,7 @@ engine="$contents/Resources/engine"
 mkdir -p "$contents/MacOS" "$contents/Helpers" "$engine" "$temp/AppIcon.iconset"
 cp macos/resources/Info.plist "$contents/Info.plist"
 cp package.json LICENSE "$engine/"
+/usr/bin/ditto --noextattr --norsrc skills/zerox-cu "$contents/Resources/skills/zerox-cu"
 for dir in src bin node_modules; do
   /usr/bin/ditto --noextattr --norsrc "$dir" "$engine/$dir"
 done

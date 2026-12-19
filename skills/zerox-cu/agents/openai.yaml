@@ -1,0 +1,7 @@
+interface:
+  display_name: "zerox-cu"
+  short_description: "将指定的 Mac 桌面或网页操作交给本机 zerox-cu 执行和验证"
+  default_prompt: "使用 $zerox-cu 在我的 Mac 上完成指定的电脑操作，核对界面并返回结果。"
+
+policy:
+  allow_implicit_invocation: false

@@ -48,7 +48,9 @@ struct MenuColumn: View {
                         .disabled(app.isRunning && app.active != run.id)
                         .help(run.title)
                         .contextMenu {
-                            Button("编辑任务") { app.prepare(run.editableDraft) }.disabled(app.isRunning)
+                            if run.delegation == nil {
+                                Button("编辑任务") { app.prepare(run.editableDraft) }.disabled(app.isRunning)
+                            }
                             Button("移除记录") { app.forget(run.id) }.disabled(run.id == app.active)
                         }
                     }

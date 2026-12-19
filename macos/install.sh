@@ -95,7 +95,7 @@ fi
 root="$temp/project"
 mkdir -p "$root"
 cp package.json package-lock.json LICENSE "$root/"
-for directory in bin src macos; do
+for directory in bin src macos skills; do
   /usr/bin/ditto --noextattr --norsrc "$directory" "$root/$directory"
 done
 cd "$root"

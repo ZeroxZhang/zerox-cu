@@ -51,7 +51,7 @@ struct Draft {
 }
 
 enum Panel: String, Identifiable {
-    case environment, tools, preferences, model, tabs
+    case environment, tools, preferences, model, tabs, agentReview, agentTabs
     var id: Self { self }
 }
 
@@ -151,6 +151,13 @@ final class Run: ObservableObject, Identifiable {
     var thread = UUID()
     var past: [Exchange] = []
     var lease: WebLease?
+    var agentClient: String?
+    var delegation: AgentObject?
+    private(set) var cleanupWarning = false
+    private(set) var modelUsed: [String: String]?
+    private(set) var report: AgentObject?
+    private(set) var reads = 0
+    private(set) var actionsCount = 0
     var title: String { past.first?.request ?? draft.trimmed }
     var editableDraft: Draft {
         var copy = draft
@@ -208,6 +215,16 @@ final class Run: ObservableObject, Identifiable {
         state["recovery"] = recovery
         return ["threadId": thread.uuidString, "runId": id.uuidString, "state": state, "messages": messages,
                 "tools": [], "context": [], "forwardedProps": [String: Any]()]
+    }
+
+    var outcomeLabel: String {
+        if pending && !state.live { return "待核实" }
+        guard state == .success else { return state.label }
+        switch report?["status"] as? String {
+        case "partial": return "部分完成"
+        case "needs_input": return "需要补充信息"
+        default: return state.label
+        }
     }
 
     var canContinue: Bool {
@@ -277,6 +294,8 @@ final class Run: ObservableObject, Identifiable {
             steps = step
             phase = "正在执行第 \(steps) 步"
         case "checkpoint":
+            if event.cleanupWarning == true { cleanupWarning = true }
+            if let receipt = event.modelUsed { modelUsed = receipt }
             if let value = event.pending { pending = value }
             if let value = event.needsSelection { changedPage = value }
             if let message = event.message { progress = message }
@@ -317,6 +336,12 @@ final class Run: ObservableObject, Identifiable {
             if let text = event.message { history.append(Record(text: text)) }
         case "error": issue = event.message
         case "result":
+            if let json = event.reportJSON {
+                report = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? AgentObject
+            }
+            if let receipt = event.modelUsed { modelUsed = receipt }
+            reads = event.reads ?? 0
+            actionsCount = event.actions ?? 0
             answer = event.answer
             lease = event.lease ?? lease
             if let images = event.images { totalImages = previousImages + images }
@@ -332,10 +357,14 @@ final class Run: ObservableObject, Identifiable {
             history.append(Record(number: steps, text: actionSummary(pendingActions), details: "这一步中途停止，请检查实际界面。", failed: true))
             pendingActions.removeAll()
         }
-        if answer != nil && code == 0 {
-            state = .success
-        } else if state == .stopping {
+        if state == .stopping {
             state = .stopped
+        } else if delegation != nil && (report == nil || modelUsed?["model"] != profile.model ||
+                    modelUsed?["provider"] != profile.provider.rawValue || pending || reads < 1) {
+            issue = issue ?? "未收到可核对的模型请求或界面结果。"
+            state = .failed
+        } else if answer != nil && code == 0 {
+            state = .success
         } else {
             if issue == nil { issue = "执行引擎意外退出。请在「环境检查」中重新检测，然后检查目标窗口。" }
             state = .failed
@@ -348,7 +377,18 @@ final class Workspace: ObservableObject {
     @Published var history = [Run]()
     @Published var selected: UUID?
     @Published var active: UUID?
-    @Published var panel: Panel?
+    @Published var panel: Panel? {
+        didSet { if panel == nil { DispatchQueue.main.async { [weak self] in self?.agents.pump() } } }
+    }
+    lazy var agents = AgentInbox(self)
+    @Published var agentIssue: String?
+    @Published var agentQueueCount = 0
+    @Published var agentEnabled = UserDefaults.standard.object(forKey: "agentEnabled") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(agentEnabled, forKey: "agentEnabled")
+            if !agentEnabled { agents.disable() }
+        }
+    }
     @Published var sidebar = true
     @Published var browser = BrowserInfo.resolve()
     @Published var check: Event?
@@ -402,9 +442,10 @@ final class Workspace: ObservableObject {
 
     func loadKey() {
         do {
+            let expected = ModelKeys.saved(model.account)
             sessionKey = try ModelKeys.read(model.account)
             usingSavedKey = !sessionKey.isEmpty
-            keyIssue = nil
+            keyIssue = expected && !usingSavedKey ? "未找到已保存的密钥，请在「模型接入」中核对。" : nil
         } catch {
             sessionKey = ""
             usingSavedKey = false
@@ -464,6 +505,7 @@ final class Workspace: ObservableObject {
                 if code != 0 && self.checkFailure == nil { self.checkFailure = "未能启动本地引擎，请检查安装。" }
                 self.testing = false
                 self.inspector = nil
+                self.agents.pump()
                 if self.recheckOnReturn && NSApp.isActive && self.panel == .environment {
                     self.recheckOnReturn = false
                     self.diagnose()
@@ -498,7 +540,7 @@ final class Workspace: ObservableObject {
     }
 
     func resume(_ prior: Run, tabs: [WebTab]? = nil) {
-        guard prior.id == selected, !isRunning, !testing, panel == nil, prior.canResume,
+        guard prior.delegation == nil, prior.id == selected, !isRunning, !testing, panel == nil, prior.canResume,
               prior.resumeTask.utf16.count <= 32000 else { return }
         guard prior.profile.canContinue(with: model) else { panel = .model; return }
         guard requiredIssue == nil else { panel = .environment; return }
@@ -512,7 +554,7 @@ final class Workspace: ObservableObject {
 
     func followUp(_ prior: Run) {
         let text = prior.reply.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard prior.id == selected, !isRunning, !testing, panel == nil, prior.canContinue,
+        guard prior.delegation == nil, prior.id == selected, !isRunning, !testing, panel == nil, prior.canContinue,
               !text.isEmpty, text.utf16.count <= 32000, let answer = prior.answer else { return }
         guard prior.profile.canContinue(with: model) else { panel = .model; return }
         guard requiredIssue == nil else { panel = .environment; return }
@@ -528,13 +570,15 @@ final class Workspace: ObservableObject {
         execute(run)
     }
 
-    private func execute(_ run: Run) {
+    func execute(_ run: Run) {
         for item in history where item.frames.count > 1 { item.frames = Array(item.frames.suffix(1)) }
         history.insert(run, at: 0)
-        if history.count > 20 { history.removeLast() }
+        if history.count > 20 { agents.forget(history.removeLast().id) }
         selected = run.id
         active = run.id
         var request = modelRequest
+        request["delegation"] = run.delegation
+        if run.delegation != nil { request["expectedSource"] = check?.source }
         request.merge(["mode": run.draft.mode.rawValue, "run": run.requestBody,
             "thinking": reasoning.rawValue, "maxTurns": maxTurns, "timeout": minutes * 60]) { _, value in value }
         if run.draft.mode == .web {
@@ -552,6 +596,7 @@ final class Workspace: ObservableObject {
                 run.complete(code)
                 self?.active = nil
                 self?.pipe = nil
+                self?.agents.finished(run)
                 self?.onIdle?()
             })
         } catch {
@@ -559,6 +604,7 @@ final class Workspace: ObservableObject {
             run.complete(1)
             active = nil
             pipe = nil
+            agents.finished(run)
         }
     }
 
@@ -571,6 +617,7 @@ final class Workspace: ObservableObject {
 
     func forget(_ id: UUID) {
         guard active != id else { return }
+        agents.forget(id)
         if selected == id { selected = nil }
         history.removeAll { $0.id == id }
     }

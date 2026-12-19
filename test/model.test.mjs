@@ -130,9 +130,11 @@ test('四种配置的 Pi 流式协议都发送图片与测试工具，禁止跟�
   });
   for (const [profile, auth] of [[{}, { key: 'sk-fake-test-only' }], [{ provider: 'openai' }, fakeKey],
     [custom, fakeKey], [{ provider: 'openrouter' }, fakeKey]]) {
-    const connection = connectModel(auth, profile);
+    const actual = [];
+    const connection = connectModel(auth, profile, receipt => actual.push(receipt));
     await testModel(connection, AbortSignal.timeout(5000));
     const { url, opts, payload } = requests.at(-1);
+    assert.deepEqual(actual, [{ provider: modelProfile(profile).provider, model: payload.model }]);
     assert.equal(url, modelProfile(profile).baseUrl + '/chat/completions');
     assert.equal(opts.headers.get('authorization'), 'Bearer ' + auth.key);
     assert.equal(opts.redirect, 'error');

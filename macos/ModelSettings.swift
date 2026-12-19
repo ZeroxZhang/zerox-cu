@@ -132,6 +132,13 @@ struct ModelSettings: Codable, Equatable {
         return result
     }
 
+    static func invalidSavedProfile(_ defaults: UserDefaults = .standard) -> Bool {
+        guard defaults.object(forKey: "modelSettings") != nil else { return false }
+        guard let data = defaults.data(forKey: "modelSettings"),
+              let value = try? JSONDecoder().decode(Self.self, from: data) else { return true }
+        return value.issue != nil
+    }
+
     func save(_ defaults: UserDefaults = .standard) {
         guard issue == nil else { return }
         var safe = self
@@ -166,10 +173,8 @@ enum ModelKeys {
         search[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         let status = SecItemCopyMatching(search as CFDictionary, &result)
-        if status == errSecItemNotFound {
-            UserDefaults.standard.removeObject(forKey: service + "|" + account)
-            return ""
-        }
+        // 保留已保存标记，避免下一次启动静默改用其他凭据。
+        if status == errSecItemNotFound { return "" }
         guard status == errSecSuccess, let data = result as? Data,
               let key = String(data: data, encoding: .utf8) else { throw KeyError.access }
         return key

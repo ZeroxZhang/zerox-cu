@@ -11,6 +11,7 @@ import AppKit
                           styleMask: [.titled], backing: .buffered, defer: false)
     let field = NSTextField(frame: NSRect(x: 24, y: 77, width: 300, height: 25))
     let button = ProbeButton(frame: NSRect(x: 20, y: 18, width: 170, height: 35))
+    let receipt = NSTextField(labelWithString: "")
     var clicks = 0
     var activated = false
     var tookFront = false
@@ -36,6 +37,12 @@ import AppKit
         button.action = #selector(clicked)
         window.contentView?.addSubview(field)
         window.contentView?.addSubview(button)
+        if CommandLine.arguments.contains("--agent") {
+            receipt.frame = NSRect(x: 200, y: 22, width: 135, height: 25)
+            receipt.stringValue = "Not yet"
+            receipt.setAccessibilityLabel("Receipt")
+            window.contentView?.addSubview(receipt)
+        }
         window.orderBack(nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(changed(_:)),
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
@@ -62,7 +69,10 @@ import AppKit
         if app?.processIdentifier == ProcessInfo.processInfo.processIdentifier { tookFront = true }
     }
 
-    @objc func clicked() { clicks += 1 }
+    @objc func clicked() {
+        clicks += 1
+        if receipt.superview != nil { receipt.stringValue = String(Int.random(in: 100000...999999)) }
+    }
 
     func command(_ value: String) {
         if value == "begin" {
@@ -80,7 +90,7 @@ import AppKit
               "cursorUnchanged": NSEvent.mouseLocation == cursor && pointer == CGEvent(source: nil)?.location,
               "pointerActivity": movements != pointerCounts(),
               "pasteboardUnchanged": changes == NSPasteboard.general.changeCount,
-              "clicks": clicks, "rightClicks": button.rightClicks, "field": field.stringValue])
+              "clicks": clicks, "receipt": receipt.stringValue, "rightClicks": button.rightClicks, "field": field.stringValue])
     }
 
     func send(_ result: [String: Any]) {

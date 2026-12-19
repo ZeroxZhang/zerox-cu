@@ -35,9 +35,20 @@ struct MainWindow: View {
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let app = Workspace()
     private var window: NSWindow!
+    private let transport = AgentTransport()
     private var closing = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        do {
+            try transport.start { [weak self] request in
+                self?.app.agents.handle(request) ?? AgentError.disconnected.result
+            }
+        } catch let error as AgentError where error.code == "already_open" {
+            NSApp.terminate(nil)
+            return
+        } catch {
+            app.agentIssue = "未能启动 Agent 接入。请退出该版本后重新打开。"
+        }
         NSApp.mainMenu = menu()
         let frame = NSRect(x: 0, y: 0, width: 1160, height: 756)
         window = NSWindow(contentRect: frame, styleMask: [.titled, .fullSizeContentView, .closable, .miniaturizable, .resizable],
@@ -73,6 +84,11 @@ struct MainWindow: View {
         }
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        app.agents.shutdown()
+        transport.stop()
+    }
+
     func applicationDidBecomeActive(_ notification: Notification) {
         guard app.recheckOnReturn, !app.testing, !app.isRunning else { return }
         app.recheckOnReturn = false
@@ -101,6 +117,7 @@ struct MainWindow: View {
         guard prompt.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
         if !app.isRunning { return .terminateNow }
         closing = true
+        app.agents.shutdown()
         app.onIdle = { NSApp.reply(toApplicationShouldTerminate: true) }
         app.stop()
         return .terminateLater
@@ -109,9 +126,9 @@ struct MainWindow: View {
     @objc private func newTask() { if app.panel == nil { app.prepare() } }
     @objc private func start() { app.start() }
     @objc private func stop() { app.stop() }
-    @objc private func settings() { if !app.isRunning { app.panel = .preferences } }
-    @objc private func environment() { if !app.isRunning { app.panel = .environment } }
-    @objc private func library() { if !app.isRunning { app.panel = .tools } }
+    @objc private func settings() { if app.panel == nil && !app.isRunning { app.panel = .preferences } }
+    @objc private func environment() { if app.panel == nil && !app.isRunning { app.panel = .environment } }
+    @objc private func library() { if app.panel == nil && !app.isRunning { app.panel = .tools } }
 
     private func menu() -> NSMenu {
         let bar = NSMenu()
@@ -155,6 +172,11 @@ struct MainWindow: View {
 @main
 struct ZeroxCU {
     @MainActor static func main() {
+        if CommandLine.arguments.dropFirst().first == "mcp" {
+            guard CommandLine.arguments.count == 2 else { exit(2) }
+            MCPServer().serve()
+            return
+        }
         let application = NSApplication.shared
         let delegate = AppDelegate()
         application.delegate = delegate

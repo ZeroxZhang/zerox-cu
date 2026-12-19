@@ -9,8 +9,9 @@ import { clean } from '../src/model.mjs';
 import { installDriver } from '../src/installation.mjs';
 import { validateTabs } from '../src/web-tabs.mjs';
 import { httpUrl } from '../src/web-start.mjs';
+import { readDelegation } from '../src/delegation.mjs';
 
-// 单次运行使用一对私有管道。不给网页、局域网或其它进程开放 HTTP/IPC 控制端口。
+// 单次运行使用私有管道。引擎没有监听端口，外部委派只经过 App 的本机接入层。
 export function requestOptions(input) {
   if (input?.mode === 'doctor') return parse(['doctor', '--timeout', '75', ...(input.live === true ? ['--live'] : []),
     ...(input.requestPermissions === true ? ['--request-permissions'] : [])]);
@@ -48,6 +49,13 @@ export async function dispatch(input, signal, emit, execute = withDriver) {
     if (thread.lease && (opts.mode !== 'web' || opts.tabs)) throw new Error('请选择上次的网页或重新选择标签页。');
     if (opts.mode === 'web') opts.resume = thread.lease;
   }
+  if (input.delegation != null) {
+    if (!thread || !input.profile?.provider || !input.profile?.model || !input.profile?.baseUrl) {
+      throw new Error('委派任务缺少 App 当前模型。');
+    }
+    opts.delegation = readDelegation(input.delegation, opts);
+    opts.expectedSource = input.expectedSource;
+  }
   const key = typeof input.key === 'string' ? input.key.trim() : '';
   const auth = key ? { key, source: input.saved === true ? 'macOS 钥匙串' : '本次打开期间' } : undefined;
   const log = message => {
@@ -59,7 +67,9 @@ export async function dispatch(input, signal, emit, execute = withDriver) {
   const checkpoint = thread ? data => emit({ type: 'checkpoint', ...data }) : undefined;
   const result = await execute(opts, { signal, emit, auth, log, checkpoint });
   if (opts.mode !== 'doctor') emit({ type: 'result', answer: clean(result.answer), ...(result.lease && { lease: result.lease }),
-    turns: result.turns, count: result.calls, images: result.images });
+    turns: result.turns, count: result.calls, images: result.images,
+    ...(opts.delegation && result.report && { modelUsed: result.modelUsed,
+      reportJSON: JSON.stringify(result.report), reads: result.reads, actions: result.actions }) });
 }
 
 async function bridge() {

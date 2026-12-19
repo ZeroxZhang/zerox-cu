@@ -56,6 +56,11 @@ struct RunView: View {
                     Button("查看网页") { target.activate(options: [.activateAllWindows]) }.buttonStyle(.link)
                 }
             }
+            if let client = run.agentClient {
+                Label(client, systemImage: "point.3.connected.trianglepath.dotted").lineLimit(1)
+                    .font(.caption).padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(Color.brand.opacity(0.08), in: Capsule())
+            }
             Spacer()
             TimelineView(.periodic(from: run.started, by: 1)) { context in
                 let seconds = max(0, Int(run.previousDuration + (run.finished ?? context.date).timeIntervalSince(run.started)))
@@ -67,7 +72,7 @@ struct RunView: View {
                     Label("停止任务", systemImage: "stop.fill")
                 }.buttonStyle(CallToAction(destructive: true)).disabled(run.state == .stopping)
                     .help("停止任务  ⌘.").accessibilityLabel("停止任务")
-            } else {
+            } else if run.delegation == nil {
                 Button { app.prepare(run.editableDraft) } label: {
                     Label("编辑任务", systemImage: "square.and.pencil").padding(.horizontal, 9).frame(height: 29)
                 }.buttonStyle(SoftButton(fill: Color.tintBase)).help("编辑后作为新任务开始")
@@ -97,6 +102,12 @@ struct RunView: View {
                         Divider()
                     }
                     question(run.draft.trimmed).id("current")
+                    if let input = run.delegation, let data = try? JSONSerialization.data(withJSONObject: input, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) {
+                        DisclosureGroup("委派上下文和权限") {
+                            Text(verbatim: String(decoding: data, as: UTF8.self)).font(.system(size: 12, design: .monospaced))
+                                .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                        }.foregroundStyle(.secondary)
+                    }
                     assistant
                     if run.state.live {
                         HStack(spacing: 9) {
@@ -136,7 +147,14 @@ struct RunView: View {
 
     @ViewBuilder private var composer: some View {
         VStack(spacing: 8) {
-            if (run.canContinue || run.canResume) && !run.profile.canContinue(with: app.model) {
+            if run.delegation != nil {
+                HStack {
+                    Text(run.pending && !run.state.live ? "操作结果待核实，请先检查界面，不要重复提交。" : "请回到发起任务的 Agent 查看结果或继续提问。")
+                        .font(.callout).foregroundStyle(.secondary)
+                    Spacer()
+                    if !run.state.live { Button("新建任务") { app.prepare() } }
+                }
+            } else if (run.canContinue || run.canResume) && !run.profile.canContinue(with: app.model) {
                 HStack {
                     Text("切回 " + (run.profile.provider == .openrouter ? run.profile.title : run.profile.destination) + " 后可继续原对话。")
                         .font(.callout).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
@@ -273,7 +291,7 @@ struct RunView: View {
         VStack(alignment: .leading, spacing: 13) {
             HStack(spacing: 8) {
                 StepIcon(state: run.state).font(.system(size: 17))
-                Text(run.state.label).font(.system(size: 15, weight: .semibold))
+                Text(run.outcomeLabel).font(.system(size: 15, weight: .semibold))
                 if run.steps > 0 { Text("·  \(run.steps) 步").foregroundStyle(.secondary) }
                 Spacer()
                 if let answer = run.answer {
@@ -291,7 +309,7 @@ struct RunView: View {
             if let result = run.answer {
                 Text(markdown(result)).font(.system(size: 15)).lineSpacing(5).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             } else if run.state == .stopped {
-                Text("已停止操作。可以从当前进度继续。").font(.body).foregroundStyle(.secondary)
+                Text(run.delegation == nil ? "已停止操作。可以从当前进度继续。" : "已停止操作，请核对当前进度。").font(.body).foregroundStyle(.secondary)
             } else if let issue = run.issue {
                 Text(markdown(issue)).font(.body).textSelection(.enabled).lineSpacing(4)
                 if app.requiredIssue != nil {

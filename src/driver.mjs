@@ -73,7 +73,8 @@ export class Driver {
   async openConnection(signal) {
     signal?.throwIfAborted();
     const transport = new StdioTransport({
-      command: join(this.app, 'Contents/MacOS/cua-driver'), args: ['mcp', '--socket', this.socket],
+      // 只使用本次由 App 启动的服务。原进程中断时不允许 MCP 自动另起实例接管同一 socket。
+      command: join(this.app, 'Contents/MacOS/cua-driver'), args: ['mcp', '--embedded', '--socket', this.socket],
       env, inheritEnv: false, maxMessageBytes: 24 * 1024 ** 2,
     });
     const client = new McpClient({ name: 'zerox-cu', version: pkg.version, requestTimeoutMs: 30_000, connectTimeoutMs: 12_000 });

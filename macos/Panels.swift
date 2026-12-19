@@ -11,7 +11,14 @@ struct Inspector: View {
         case .tools: return "工具库"
         case .model: return "模型接入"
         case .tabs: return "已打开的标签页"
+        case .agentReview: return "确认 Agent 任务"
+        case .agentTabs: return "为 Agent 选择标签页"
         }
+    }
+    private var reviewing: Bool { page == .agentReview || page == .agentTabs }
+    private func dismiss() {
+        if reviewing, let job = app.agents.review { app.agents.cancel(job) }
+        else { app.panel = nil }
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -25,18 +32,24 @@ struct Inspector: View {
                         .textSelection(.enabled).accessibilityLabel("应用版本 \(display)")
                 }
                 Spacer()
-                Button(page == .model || page == .tabs ? "取消" : "完成") { app.panel = nil }
+                if reviewing {
+                    Text("本机 MCP").font(.caption).foregroundStyle(.secondary)
+                    if page == .agentTabs { Button("取消任务") { dismiss() } }
+                } else { Button(page == .model || page == .tabs ? "取消" : "完成") { dismiss() } }
             }
             switch page {
             case .preferences: settings
             case .environment: diagnostics
             case .model: ModelPanel(app: app)
             case .tools: library
-            case .tabs: TabPicker(app: app)
+            case .tabs, .agentTabs: TabPicker(app: app)
+            case .agentReview:
+                if let job = app.agents.review { AgentReview(app: app, job: job) }
             }
         }
-        .frame(width: page == .environment || page == .model ? 520 : 475).padding(24)
-        .onExitCommand { app.panel = nil }
+        .frame(width: reviewing ? 530 : page == .environment || page == .model ? 520 : 475).padding(24)
+        .interactiveDismissDisabled(reviewing)
+        .onExitCommand { dismiss() }
     }
 
     var settings: some View {
@@ -72,6 +85,16 @@ struct Inspector: View {
                 limit("轮数上限", value: $app.maxTurns, choices: [10, 25, 50, 100, 200, 500, 1000, 2000], unit: "轮")
                 limit("最长执行时间", value: $app.minutes, choices: [1, 5, 10, 15, 30, 60, 120, 240, 720, 1440], unit: "分钟")
             }.panelStyle(16)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Toggle("允许本机 Agent 提交任务", isOn: $app.agentEnabled).toggleStyle(.switch)
+                        .disabled(app.agentIssue != nil)
+                    Spacer()
+                    AgentConfigMenu()
+                }
+                Text(app.agentIssue ?? "每次委派都会显示任务、上下文和权限。确认后使用当前模型，结果只返回给持有任务 ID 的调用方。")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }.panelStyle(12)
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "lock.open").foregroundStyle(Color.brand)
                 VStack(alignment: .leading, spacing: 6) {
@@ -84,7 +107,7 @@ struct Inspector: View {
             HStack {
                 Text("最近任务仅保留在本次打开期间。").font(.callout).foregroundStyle(.secondary)
                 Spacer()
-                Button("清空记录") { app.history.removeAll(); app.selected = nil }.disabled(app.history.isEmpty || app.isRunning)
+                Button("清空记录") { app.agents.clear(); app.history.removeAll(); app.selected = nil }.disabled(app.history.isEmpty || app.isRunning)
             }
         }
     }

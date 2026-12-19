@@ -3,6 +3,7 @@ import Foundation
 // 不访问桌面或外部 API，专门覆盖图形桥接和可见状态转换。
 @main struct Smoke {
     static func main() throws {
+        try checkAgentFlow()
         let tools = Data(#"[{"id":"web_rightClick_read","mode":"web","steps":["rightClick"],"builtIn":true},{"id":"desktop_click_read","mode":"desktop","steps":["click"]}]"#.utf8)
         let recipes = try JSONDecoder().decode([Recipe].self, from: tools)
         precondition(recipes.first?.builtIn == true && recipes.last?.builtIn == nil)

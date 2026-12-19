@@ -10,7 +10,7 @@ struct TabPicker: View {
     @LocalState private var issue: String?
     @LocalState private var selectionChanged = false
     private var resuming: Run? {
-        guard let run = app.viewing, run.canReselect else { return nil }
+        guard app.panel != .agentTabs, let run = app.viewing, run.canReselect else { return nil }
         return run
     }
 
@@ -109,7 +109,11 @@ struct TabPicker: View {
                 Text("已选 \(picks.count) 个").foregroundStyle(.secondary)
                 if selectionChanged { Text("部分标签已变化，请核对选择。").font(.caption).foregroundStyle(.orange) }
                 Spacer()
-                Button(resuming == nil ? "使用所选标签页" : "从所选页面继续") {
+                Button(app.panel == .agentTabs ? "确认并开始任务" : resuming == nil ? "使用所选标签页" : "从所选页面继续") {
+                    if app.panel == .agentTabs, let job = app.agents.review {
+                        app.agents.approve(job, tabs: picks)
+                        return
+                    }
                     let prior = resuming
                     app.panel = nil
                     if let prior { app.resume(prior, tabs: picks) }
@@ -117,7 +121,7 @@ struct TabPicker: View {
                 }.keyboardShortcut(.defaultAction).disabled(picks.isEmpty || pipe != nil || issue != nil)
             }
         }
-        .onAppear { picks = resuming == nil ? app.draft.tabs : []; refresh() }
+        .onAppear { picks = app.panel == .tabs && resuming == nil ? app.draft.tabs : []; refresh() }
         .onDisappear { pipe?.stop(); pipe = nil }
     }
 }

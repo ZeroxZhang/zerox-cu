@@ -5,6 +5,7 @@ import { answerText, clean, modelFailure } from './model.mjs';
 import { transient } from './queue.mjs';
 import { compact, userMessage } from './context.mjs';
 import { instructions, visualPlan, scanLimit } from './prompt.mjs';
+import { delegatedPrompt, parseReport } from './delegation.mjs';
 
 export function enforcePTC(payload) {
   if (payload.tools?.length !== 1 || payload.tools[0].function?.name !== 'run_script') {
@@ -25,7 +26,8 @@ export function resultKey(results) {
 }
 
 // 有回读只说明看过界面。用户要查的内容被明确报告为未读到时，保留进度供继续。
-function incompleteInspection(intent, answer) {
+function incompleteInspection(intent, answer, report) {
+  if (report && report.status !== 'completed') return false;
   if (/^(?:为什么|为何|如何|怎么|请解释|why |how )/i.test(intent.trim())) return false;
   const text = answer.replace(/[*_\x60]/g, '');
   if (/源代码|原始碼|源码|source code|page source/i.test(intent)) {
@@ -45,7 +47,9 @@ export async function runTask({ runtime, connection, task, intent = task, signal
   runtime.scanLimit = runtime.compare ? scanLimit(intent) : undefined;
   const sessionId = randomUUID();
   const agent = new Agent({
-    initialState: { model: connection.model, tools: [runtime.tool], systemPrompt: instructions(runtime), thinkingLevel: thinking },
+    initialState: { model: connection.model, tools: [runtime.tool],
+      systemPrompt: [instructions(runtime), delegatedPrompt(runtime.delegation, !!runtime.browser)].filter(Boolean).join('\n'),
+      thinkingLevel: thinking },
     streamFn: connection.stream,
     sessionId, toolExecution: 'sequential',
     onPayload: enforcePTC,
@@ -65,7 +69,8 @@ export async function runTask({ runtime, connection, task, intent = task, signal
       if (!toolResults.length) {
         const answer = answerText(message);
         if (/^BLOCKED\b/i.test(answer)) return;
-        if (incompleteInspection(intent, answer)) {
+        const report = runtime.delegation ? parseReport(answer) : undefined;
+        if (incompleteInspection(intent, answer, report)) {
           if (!runtime.stats.actions && !runtime.pendingVerification && premature++ === 0 && /右键|右鍵|right[- ]click/i.test(intent)) {
             const method = runtime.browser ? 'web.rightClick(ref) 或 web.rightClick({x,y})' : 'cua("right_click",{...w,element_token})';
             agent.steer(userMessage('本轮尚未操作。需要右键时可用 ' + method + '。请核对目标后按原任务执行并回读。仍无法核实时以 BLOCKED 开头。'));
@@ -74,6 +79,9 @@ export async function runTask({ runtime, connection, task, intent = task, signal
         }
         if ((!runtime.observed || runtime.pendingVerification || !answer || message.stopReason === 'length') && premature++ < 2) {
           agent.steer(userMessage('还缺少完成证据。先用 run_script 读取指定目标的最新实际界面，核实结果再答复。确实受阻时用 BLOCKED 开头。'));
+        } else if (runtime.delegation && runtime.observed && !runtime.pendingVerification &&
+                   !report && premature++ < 2) {
+          agent.steer(userMessage('只整理已有结果，不要重新操作。最后仅返回 JSON，包含 status、summary、result 对象和 evidence 非空字符串数组。'));
         }
         return;
       }
@@ -113,14 +121,18 @@ export async function runTask({ runtime, connection, task, intent = task, signal
         throw new Error('达到 ' + maxTurns + ' 轮上限。请先检查界面，再根据需要调整 --max-turns。');
       }
       if (last.stopReason !== 'error' && last.stopReason !== 'aborted') {
-        const answer = clean(answerText(last));
+        const answer = (connection.redact ?? clean)(answerText(last));
         if (/^BLOCKED\b/i.test(answer)) throw new Error(answer.replace(/^BLOCKED[\s:：-]*/i, ''));
-        if (incompleteInspection(intent, answer)) throw new Error(answer);
+        const report = runtime.delegation ? parseReport(answer) : undefined;
+        if (incompleteInspection(intent, answer, report)) throw new Error(answer);
         if (!runtime.observed || runtime.pendingVerification || !answer || last.stopReason === 'length') {
           throw new Error('未得到经过界面回读的完整结果，不能确认完成。');
         }
-        try { await runtime.learn(); } catch (e) { log('任务已结束，保存工具模板失败。' + clean(e.message)); }
-        return { answer, turns, ...runtime.stats };
+        if (runtime.delegation && !report) throw new Error('未得到可验证的结构化结果，请核对实际进度。');
+        if (!runtime.delegation) {
+          try { await runtime.learn(); } catch (e) { log('任务已结束，保存工具模板失败。' + clean(e.message)); }
+        }
+        return { answer: report?.summary ?? answer, turns, ...runtime.stats, ...(report && { report }) };
       }
       const error = modelFailure(connection, last.errorMessage || agent.state.errorMessage || '模型请求中断。');
       const overflow = /context.{0,30}(length|exceed|window|limit)|too many tokens/i.test(error);

@@ -79,7 +79,7 @@ function compatibleProvider({ provider, model, baseUrl, title }) {
   });
 }
 
-export function connectModel(auth, config = {}) {
+export function connectModel(auth, config = {}, onRequest) {
   const profile = modelProfile(config);
   const { key, source } = resolveAuth(profile, auth);
   const models = createModels();
@@ -99,6 +99,13 @@ export function connectModel(auth, config = {}) {
       if (url.href !== profile.baseUrl + '/chat/completions') throw new Error('模型请求地址与配置不符。');
       const headers = new Headers(options.headers ?? request.headers);
       if (!key) headers.delete('authorization');
+      // 以发出的请求核对委派实际使用的模型。外部只得到服务商与模型 ID。
+      if (onRequest) {
+        let requested;
+        try { requested = JSON.parse(options.body).model; } catch { /* 无法核对时中止 */ }
+        if (requested !== profile.model) throw new Error('请求中的模型与 App 选择不一致。');
+        onRequest({ provider: profile.provider, model: requested });
+      }
       return fetch(request, { ...options, headers, redirect: 'error' });
     },
   };
@@ -159,5 +166,5 @@ export function answerText(message) {
 
 export function clean(value) {
   return String(value).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '')
-    .replace(/(?:sk-[\w-]{8,}|Bearer\s+[^\s"'\\]+|(?:api[-_]?key|authorization)["']?\s*[:=]\s*["']?[^\s"',}]+)/ig, '[已隐藏]');
+    .replace(/(?:(?<![a-z0-9])sk-[\w-]{8,}|Bearer\s+[^\s"'\\]+|(?:api[-_]?key|authorization)["']?\s*[:=]\s*["']?[^\s"',}]+)/ig, '[已隐藏]');
 }
