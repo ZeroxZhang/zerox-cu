@@ -182,6 +182,7 @@ export async function main(argv) {
   if (opts.mode === 'mcp-config') return console.log(mcpConfig(opts.client, findApp(opts.app), opts.paired));
   if (opts.mode === 'version') return console.log('zerox-cu ' + pkg.version);
   if (opts.mode === 'help') return console.log(help);
+  const started = performance.now();
   const controller = new AbortController();
   const interrupt = () => controller.abort(new Error('已中止。'));
   process.once('SIGINT', interrupt);
@@ -216,6 +217,9 @@ export async function main(argv) {
     log('完成 ' + r.turns + ' 轮 · ' + r.scripts + ' 段脚本 · ' + r.calls + ' 次 Cua 调用 · ' + r.images + ' 张截图');
     console.log(r.answer);
   } finally {
+    if (!opts.quiet && (opts.mode === 'web' || opts.mode === 'desktop')) {
+      console.error('总用时 ' + ((performance.now() - started) / 1000).toFixed(1) + ' 秒');
+    }
     process.removeListener('SIGINT', interrupt);
     process.removeListener('SIGTERM', interrupt);
   }

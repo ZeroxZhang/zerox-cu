@@ -570,6 +570,486 @@ function storefront(edit) {
   return { ...fixtureData, move: address => { current = address; } };
 }
 
+function optionPage(edit) {
+  return storefront((state, serial, args) => {
+    const heading = { role: 'AXHeading', label: '选择容量', value: '2', parent_index: 6, element_index: 15 };
+    const radio = { role: 'AXRadioButton', label: '大容量', value: '0', selected: false, enabled: true,
+      parent_index: 6, element_index: 16, element_token: 'ref-' + serial };
+    state.elements.push(heading, radio);
+    edit(state, radio, heading, serial, args);
+  });
+}
+
+test('选项序号改变时只用新令牌点击一次，等价格和依赖控件更新后回读，已选项不再投递', async () => {
+  let moved = false, polls = 0;
+  const { rt, calls, events } = optionPage((state, radio, heading, serial) => {
+    if (moved) radio.element_index++;
+    const sent = calls.some(c => c.name === 'click');
+    if (sent) { radio.value = '1'; polls++; }
+    state.observations[0].value = polls >= 3 ? '更新后总价' : '旧总价';
+    state.elements.push({ ...radio, label: '下一组', element_index: 20, element_token: 'other-' + serial,
+      value: '0', enabled: polls >= 3 });
+  });
+  const start = await rt.execute('const p=await web.open();store("r",p.choices[0].options[0].ref);return p.choices');
+  assert.equal(start.isError, false, start.content[0].text);
+  assert.match(start.content[0].text, /disabled/);
+  assert.match(events.find(e => e.type === 'observed').message, /首次读到 2 个选项，已选 0 个/);
+  moved = true;
+  const before = calls.filter(c => c.name === 'get_window_state').length;
+  const result = await rt.execute('await web.click(load("r"));return web.read()');
+  assert.equal(result.isError, false, result.content[0].text);
+  const s = JSON.parse(result.content[0].text);
+  assert.equal(s.lastChoice.status, 'sent');
+  assert.equal(s.lastChoice.urlChanged, false);
+  assert.equal(s.lastChoice.wasChecked, false);
+  assert.equal(s.lastChoice.checked, true);
+  assert.deepEqual(s.initialChoices, { total: 2, selected: 0, unknown: 0, partial: false });
+  assert.deepEqual(s.recentClicks, [{ name: '大容量', checked: true, urlChanged: false }]);
+  assert.match(events.findLast(e => e.type === 'observed').message, /点击「大容量」 · 回读已选中/);
+  assert.match(s.text, /更新后总价/);
+  assert.equal(s.choices[0].options[0].checked, true);
+  assert.ok(s.choices[0].options[1].ref);
+  assert.equal(calls.find(c => c.name === 'click').element_token, 'ref-' + (before + 1));
+  assert.equal(calls.filter(c => c.include_screenshot).length, 2);
+  const duplicate = await rt.execute('await web.click(' + JSON.stringify(s.choices[0].options[0].ref) + ');return web.read()');
+  assert.match(duplicate.content[0].text, /already_selected/);
+  assert.match(events.findLast(e => e.type === 'observed').message, /已选，跳过/);
+  assert.deepEqual(JSON.parse(duplicate.content[0].text).recentClicks, s.recentClicks);
+  assert.equal(calls.filter(c => c.name === 'click').length, 1);
+  assert.equal(rt.browser.choiceLog.length, 1);
+  assert.equal(rt.pendingVerification, false);
+});
+
+test('单选快捷操作使用最新引用，差价消失时按同组唯一项回读，不能用模糊匹配发出点击', async () => {
+  let changedBeforeClick = false;
+  const { rt, calls, events } = optionPage((state, radio) => {
+    const selected = calls.some(c => c.name === 'click');
+    radio.label = selected || changedBeforeClick ? '大容量' : '大容量 + RMB 1,250';
+    radio.value = selected ? '1' : '0';
+    state.observations[0].value = selected ? '新总价' : '起价';
+  });
+  const open = await rt.execute('return web.open()');
+  const ref = JSON.parse(open.content[0].text).choices[0].options[0].ref;
+  changedBeforeClick = true;
+  assert.equal((await rt.execute('return web.choose(' + JSON.stringify(ref) + ')')).isError, true);
+  assert.equal(calls.filter(c => c.name === 'click').length, 0);
+  changedBeforeClick = false;
+  const r = await rt.execute('const s=await web.read();return web.choose(s.choices[0].options[0].ref)');
+  assert.equal(r.isError, false, r.content[0].text);
+  const s = JSON.parse(r.content[0].text);
+  assert.match(s.text, /新总价/);
+  assert.equal(s.lastChoice.name, '大容量 + RMB 1,250');
+  assert.equal(s.lastChoice.checked, true);
+  assert.equal(s.choices[0].options[0].name, '大容量');
+  assert.equal(s.actions, undefined);
+  assert.doesNotMatch(r.content[0].text, /observedChoices|element_token|observationKey/);
+  assert.match(events.findLast(e => e.type === 'observed').message, /回读已选中/);
+  const dup = await rt.execute('return web.choose(' + JSON.stringify(s.choices[0].options[0].ref) + ')');
+  assert.match(dup.content[0].text, /already_selected/);
+  assert.equal(calls.filter(c => c.name === 'click').length, 1);
+});
+
+test('单选快捷操作不接收按钮、未知状态、坐标、过期引用或只读委派', async () => {
+  const { rt, calls } = optionPage((_state, radio) => { delete radio.value; });
+  const page = JSON.parse((await rt.execute('return web.open()')).content[0].text);
+  for (const value of [page.actions[0].split(' ')[0], page.choices[0].options[0].ref, { x: 1, y: 2 }, 'p0:1']) {
+    const result = await rt.execute('return web.choose(' + JSON.stringify(value) + ')');
+    assert.equal(result.isError, true);
+  }
+  const readOnly = optionPage(() => {});
+  readOnly.rt.delegation = { readOnly: true };
+  const r = await readOnly.rt.execute('const s=await web.open();return web.choose(s.choices[0].options[0].ref)');
+  assert.equal(r.isError, true);
+  assert.equal([...calls, ...readOnly.calls].filter(c => c.name === 'click').length, 0);
+});
+
+test('同组出现重名项时不推断回读状态，筛选结果不能冒充点击证据', async () => {
+  const { rt, calls, events } = optionPage((state, radio) => {
+    if (!calls.some(c => c.name === 'click')) return;
+    state.elements.push({ ...radio, element_index: 27, value: '1', element_token: 'another' });
+  });
+  const r = await rt.execute('const s=await web.open();await web.click(s.choices[0].options[0].ref);return web.read()');
+  assert.equal(r.isError, false, r.content[0].text);
+  const s = JSON.parse(r.content[0].text);
+  assert.equal(s.lastChoice.checked, null);
+  assert.equal(s.recentClicks[0].checked, null);
+  assert.match(events.findLast(e => e.type === 'observed').message, /未核实选中状态/);
+  await rt.execute('return web.read({query:"不存在的选项"})');
+  assert.match(events.findLast(e => e.type === 'observed').message, /匹配 0 项/);
+  await rt.execute('return web.read({query:"不 存在的选项"})');
+  assert.match(events.findLast(e => e.type === 'observed').message, /重复查找，匹配 0 项/);
+});
+
+test('单选点击未生效时不反复投递，观察到页面实际更新后允许重新定位', async () => {
+  let updated = false;
+  const { rt, calls } = optionPage((state, radio) => {
+    if (updated) state.observations[0].value = '已恢复供应';
+    if (calls.filter(c => c.name === 'click').length > 1) radio.value = '1';
+  });
+  const run = async script => {
+    const r = await rt.execute(script);
+    assert.equal(r.isError, false, r.content[0].text);
+    return JSON.parse(r.content[0].text);
+  };
+  const pick = page => run('await web.click(' + JSON.stringify(page.choices[0].options[0].ref) + ');return web.read()');
+  const first = await pick(await run('return web.open()'));
+  assert.equal(first.lastChoice.checked, false);
+  assert.match(first.notice, /未选中/);
+  const second = await pick(first);
+  assert.equal(second.lastChoice.status, 'unchanged_choice');
+  assert.equal(calls.filter(c => c.name === 'click').length, 1);
+  assert.equal(second.recentClicks.length, 1);
+  updated = true;
+  const after = await pick(await run('return web.read()'));
+  assert.equal(after.lastChoice.checked, true);
+  assert.equal(calls.filter(c => c.name === 'click').length, 2);
+  assert.equal(after.recentClicks.length, 2);
+});
+
+test('单选项遇到重名、分组变化、地址变化或复选框状态变化时不重定位、不误点', async () => {
+  for (const reason of ['duplicate', 'sameIndex', 'section', 'url', 'checkbox']) {
+    let changed = false;
+    const { rt, calls, move } = optionPage((state, radio, heading) => {
+      if (reason === 'checkbox') radio.role = 'AXCheckBox';
+      if (!changed) return;
+      if (reason === 'checkbox') radio.value = '1';
+      else radio.element_index++;
+      if (reason === 'section') heading.label = '不同分组';
+      if (reason === 'duplicate') state.elements.push({ ...radio, element_index: 24, element_token: 'dup' });
+      if (reason === 'sameIndex') state.elements.splice(-1, 0, { ...radio, element_index: 16, element_token: 'new' });
+    });
+    await rt.execute('const p=await web.open();store("r",p.choices[0].options[0].ref)');
+    changed = true;
+    if (reason === 'url') move(product + '?changed=1');
+    const result = await rt.execute('return web.click(load("r"))');
+    assert.equal(result.isError, true, reason);
+    assert.ok(!calls.some(c => c.name === 'click'), reason);
+    assert.equal(rt.browser.choiceLog.length, 0);
+  }
+});
+
+test('选配后异步改址只保留新地址与新控件，不把动作状态当成选中证据', async () => {
+  const next = product + 'large';
+  let turns = 0;
+  const { rt, calls } = optionPage((state, radio) => {
+    if (!calls.some(c => c.name === 'click')) return;
+    if (++turns >= 2) state.elements[3].url = state.elements[0].value = next;
+    if (turns >= 3) radio.value = '1';
+  });
+  const result = await rt.execute('const p=await web.open();await web.click(p.choices[0].options[0].ref);return web.read()');
+  assert.equal(result.isError, false, result.content[0].text);
+  const p = JSON.parse(result.content[0].text);
+  assert.equal(p.url, next);
+  assert.equal(p.lastChoice.urlChanged, true);
+  assert.equal(p.choices[0].options[0].checked, true);
+  assert.equal(rt.webWindow.lease.href, next);
+  assert.deepEqual(rt.browser.choiceLog, [{ name: '大容量', checked: true, urlChanged: true }]);
+  assert.equal(calls.filter(c => c.name === 'click').length, 1);
+});
+
+test('选择后每次探测均限制在同一标签和原任务页，不能读取同站其他页面或同名选项', async () => {
+  await Promise.all(['path', 'title', 'heading', 'origin', 'tab', 'delayed'].map(async reason => {
+    let probes = 0;
+    const { rt, calls, events } = optionPage((state, radio, heading) => {
+      if (!calls.some(c => c.name === 'click')) return;
+      if (reason === 'delayed' && ++probes < 3) return;
+      const next = reason === 'path' || reason === 'delayed' ? url + 'private/invoices/18' :
+        reason === 'origin' ? 'https://other.example.com/' : reason === 'title' ? product : product + 'large';
+      if (reason === 'title') state.elements[3].label = '发票详情';
+      if (reason === 'heading') heading.label = '个人订单';
+      if (reason === 'tab') {
+        state.elements[1].selected = false;
+        state.elements.push({ ...state.elements[1], element_index: 32, selected: true, title: '新标签' });
+      }
+      state.elements[3].url = state.elements[0].value = next;
+      state.observations[0].value = '别的页面私有正文';
+      radio.value = '1';
+    });
+    const r = await rt.execute('const p=await web.open();return web.choose(p.choices[0].options[0].ref)');
+    assert.ok(r.isError, reason);
+    assert.ok(rt.blocked, reason);
+    assert.equal(rt.webWindow.lease.href, product);
+    assert.equal(rt.browser.choiceLog.length, 0);
+    assert.equal(calls.filter(c => c.name === 'click').length, 1);
+    assert.doesNotMatch(JSON.stringify([r, events]), /别的页面私有正文|回读已选中|private\/invoices/);
+    assert.ok(!r.content.some(c => c.type === 'image'));
+  }));
+});
+
+test('同一网址下主体已更换时不点击也不交付新页，缺少网页标题时仍检查正文和标签', async () => {
+  await Promise.all(['before', 'after', 'untitled'].map(async phase => {
+    let change = false;
+    const { rt, calls } = optionPage((state, radio) => {
+      const clicked = calls.some(c => c.name === 'click');
+      const title = (phase === 'before' ? change : clicked) ? '另一个客户的订单' : '原客户的订单';
+      if (phase === 'untitled') {
+        state.elements[3].label = '';
+        if (clicked) state.elements[3].url = state.elements[0].value = product + '?size=large';
+      } else {
+        state.elements[3].label = phase === 'before' ? title : '';
+        state.elements[1].title = title;
+        state.elements.splice(-2, 0, { role: 'AXHeading', label: title, element_index: 14, parent_index: 6 });
+      }
+      if (clicked) radio.value = '1';
+    });
+    await rt.execute('const p=await web.open();store("r",p.choices[0].options[0].ref)');
+    change = true;
+    const r = await rt.execute('return web.choose(load("r"))');
+    assert.equal(calls.filter(c => c.name === 'click').length, phase === 'before' ? 0 : 1);
+    if (phase === 'untitled') {
+      assert.equal(r.isError, false, r.content[0].text);
+      assert.equal(JSON.parse(r.content[0].text).lastChoice.checked, true);
+    } else {
+      assert.ok(r.isError);
+      assert.ok(rt.blocked);
+      assert.doesNotMatch(JSON.stringify(r), /另一个客户/);
+      assert.equal(rt.browser.choiceLog.length, 0);
+    }
+  }));
+});
+
+test('没有网页和正文标题时，点击前后均核对选项所属的父分组', async () => {
+  await Promise.all(['before', 'after'].map(async phase => {
+    let opened = false;
+    const { rt, calls } = optionPage((state, radio, group) => {
+      const changed = phase === 'before' ? opened : calls.some(c => c.name === 'click');
+      const id = changed ? 'B' : 'A';
+      state.elements[3].label = '';
+      state.elements[4].automation_id = 'record-' + id;
+      group.role = 'AXRadioGroup';
+      group.automation_id = 'size-' + id;
+      radio.parent_index = group.element_index;
+      radio.element_token = 'selection-' + id;
+      if (changed) {
+        state.observations[0].value = '其他客户订单';
+        radio.value = phase === 'before' ? '0' : '1';
+      }
+    });
+    await rt.execute('const p=await web.open();store("r",p.choices[0].options[0].ref)');
+    opened = true;
+    const r = await rt.execute('return web.choose(load("r"))');
+    assert.ok(r.isError && rt.blocked);
+    assert.deepEqual(calls.filter(c => c.name === 'click').map(c => c.element_token), phase === 'before' ? [] : ['selection-A']);
+    assert.doesNotMatch(JSON.stringify(r), /其他客户订单/);
+    assert.equal(rt.browser.choiceLog.length, 0);
+  }));
+});
+
+test('跳过已选或未生效操作时只回读原页，不授予跳转权限', async () => {
+  await Promise.all(['selected', 'unchanged'].map(async reason => {
+    let armed = false, checks = 0;
+    const { rt, calls } = optionPage((state, radio) => {
+      if (reason === 'selected') radio.value = '1';
+      if (armed && ++checks >= 2) {
+        if (reason === 'selected') state.elements[3].label = '另一个订单';
+        else state.elements[3].url = state.elements[0].value = product + '?other=1';
+        state.observations[0].value = '其他客户订单';
+      }
+    });
+    const before = reason === 'selected' ? 'web.open()' : 'web.choose((await web.open()).choices[0].options[0].ref)';
+    await rt.execute('const p=await ' + before + ';store("r",p.choices[0].options[0].ref)');
+    armed = true;
+    const r = await rt.execute('return web.choose(load("r"))');
+    assert.ok(r.isError && rt.blocked, reason);
+    assert.doesNotMatch(JSON.stringify(r), /其他客户订单/);
+    assert.equal(rt.webWindow.lease.href, product);
+    assert.equal(calls.filter(c => c.name === 'click').length, reason === 'selected' ? 0 : 1);
+  }));
+});
+
+test('非任务标签的标题更新不会阻止当前页面选配', async () => {
+  const { rt, calls } = fixture({ prior: { ...resume, tabCount: 2 }, fast: true, edit(state, serial) {
+    state.elements.push({ role: 'AXRadioButton', subrole: 'AXTabButton', element_index: 20, title: '邮箱' + serial });
+    state.elements.push({ role: 'AXHeading', label: '选择容量', element_index: 21, parent_index: 6 },
+      { role: 'AXRadioButton', label: '容量', value: calls.some(c => c.name === 'click') ? '1' : '0',
+        element_index: 22, element_token: 'size', parent_index: 6 });
+  } });
+  const r = await rt.execute('const p=await web.open();return web.choose(p.choices[0].options[0].ref)');
+  assert.equal(r.isError, false, r.content[0].text);
+  assert.equal(JSON.parse(r.content[0].text).lastChoice.checked, true);
+  assert.equal(calls.filter(c => c.name === 'click').length, 1);
+  assert.doesNotMatch(JSON.stringify(r), /邮箱/);
+});
+
+test('同名单选按唯一身份分别去重，交替选择两个未生效项各投递一次', async () => {
+  const { rt, calls } = optionPage((state, radio) => {
+    radio.automation_id = 'A';
+    state.elements.push({ ...radio, automation_id: 'B', element_index: 17, element_token: 'optionB' });
+  });
+  let page = JSON.parse((await rt.execute('return web.open()')).content[0].text);
+  for (const [i, expected] of ['sent', 'sent', 'unchanged_choice', 'unchanged_choice'].entries()) {
+    const ref = page.choices[0].options[i % 2].ref;
+    const r = await rt.execute('return web.choose(' + JSON.stringify(ref) + ')');
+    assert.equal(r.isError, false, r.content[0].text);
+    page = JSON.parse(r.content[0].text);
+    assert.equal(page.lastChoice.status, expected);
+  }
+  assert.equal(calls.filter(c => c.name === 'click').length, 2);
+  assert.equal(calls.filter(c => c.name === 'click')[1].element_token, 'optionB');
+  assert.equal(rt.browser.progress.stalls, 2);
+});
+
+test('并发读取不能取走 web.choose 的回读，选项名、标题和近期操作在截短前脱敏', async () => {
+  const { rt, calls, events } = optionPage((_state, radio, heading) => {
+    radio.label = '选项' + 'x'.repeat(122) + ' zcu_pair_' + 'a'.repeat(64);
+    heading.label = 'zcu_pair_' + 'b'.repeat(64);
+    if (calls.some(c => c.name === 'click')) radio.value = '1';
+  });
+  const r = await rt.execute('const p=await web.open();return Promise.all([web.choose(p.choices[0].options[0].ref),web.read()])');
+  assert.equal(r.isError, false, r.content[0].text);
+  const [choice, read] = JSON.parse(r.content[0].text);
+  assert.equal(choice.lastChoice.checked, true);
+  assert.equal(read.lastChoice, undefined);
+  assert.doesNotMatch(JSON.stringify([r, rt.browser.choiceLog, events]), /zcu_pair_|a{25}|b{25}/);
+  assert.equal(calls.filter(c => c.name === 'click').length, 1);
+});
+
+test('脚本连续滚动到同一边界不再投递，动态内容更新后重新放行', async () => {
+  let update = false;
+  const { rt, calls } = storefront(state => {
+    for (let i = 0; i < 4; i++) state.elements.push({ role: 'AXStaticText', label: '段落' + i + update, parent_index: 6,
+      element_index: 20 + i, frame: { x: 80, y: -740 + i * 60, w: 130, h: 28 } });
+  });
+  const s = await rt.execute('await web.open();for(let i=0;i<4;i++) await web.scroll(400);return web.read()');
+  assert.equal(s.isError, false, s.content[0].text);
+  assert.match(s.content[0].text, /跳过重复滚动/);
+  assert.equal(calls.filter(c => c.name === 'scroll').length, 2);
+  update = true;
+  const again = await rt.execute('return web.scroll(400)');
+  assert.equal(again.isError, false, again.content[0].text);
+  assert.equal(calls.filter(c => c.name === 'scroll').length, 3);
+  assert.equal(rt.pendingVerification, false);
+});
+
+test('后台 Chrome 只显示工具栏时只探测一次应用角色，等到原窗口正文出现才交付', async () => {
+  let probes = 0;
+  const { rt, calls } = storefront((state, n) => {
+    if (!probes || n < 5) state.elements.length = 3;
+  });
+  const stop = new AbortController();
+  rt.webWindow.primeChrome = async (processId, signal) => {
+    assert.equal(processId, pid);
+    assert.equal(signal.aborted, false);
+    assert.equal(++probes, 1);
+    return true;
+  };
+  const result = await rt.execute('return web.open()', stop.signal);
+  assert.equal(result.isError, false, result.content[0].text);
+  assert.equal(probes, 1);
+  assert.match(result.content[0].text, /切换容量/);
+  assert.doesNotMatch(result.content[0].text, /PRIVATE/);
+  assert.equal(rt.webWindow.lease.href, product);
+  assert.equal(calls.filter(x => x.name === 'launch_app').length, 1);
+  assert.ok(calls.every(x => ['launch_app', 'list_windows', 'get_window_state'].includes(x.name)));
+  assert.equal(rt.pendingVerification, false);
+});
+
+test('探测不可用时保留原窗口校验，不能仅凭地址栏或新标签交付正文', async () => {
+  let probes = 0;
+  const { rt, calls } = storefront((state, n) => {
+    if (n < 5) state.elements.length = 3;
+    else state.elements.push({ role: 'AXRadioButton', subrole: 'AXTabButton', selected: false });
+  });
+  rt.webWindow.primeChrome = async () => { probes++; return false; };
+  const result = await rt.execute('return web.open()');
+  assert.equal(probes, 1);
+  assert.equal(result.isError, true);
+  assert.doesNotMatch(result.content[0].text, /切换容量|PRIVATE/);
+  assert.equal(rt.webWindow.lease, undefined);
+  assert.equal(calls.filter(x => x.name === 'launch_app').length, 1);
+  assert.ok(calls.every(x => ['launch_app', 'list_windows', 'get_window_state'].includes(x.name)));
+});
+
+test('Chrome 冷启动超过 20 秒时只等待匹配的单标签新窗口，迟到的正文仍需验证', async t => {
+  let now = 0;
+  t.mock.method(Date, 'now', () => now);
+  for (const variant of ['loaded', 'timeout', 'different', 'tab', 'blank', 'existing', 'search', 'go', 'cancel']) {
+    now = 0;
+    const events = [], controller = new AbortController();
+    const adapter = new WebWindow({ fast: true, emit: event => events.push(event) });
+    Object.assign(adapter, { w: { pid, window_id: 22 }, opened: true, browser: chrome,
+      ...(variant === 'go' && { openingChrome: true, lease: resume }),
+      ...(variant === 'existing' ? { location: product } : { initial: product, expected: product }) });
+    let reads = 0, delivered = 0;
+    const call = async (name, args) => {
+      assert.equal(name, 'get_window_state');
+      assert.equal(args.window_id, 22);
+      const data = scene(product);
+      if (++reads === 1) {
+        now = variant === 'timeout' ? 60001 : 50329;
+        data.elements.length = 3;
+        data.elements[0].value = variant === 'different' ? 'example.org/private' : 'example.org/shop/buy-computer/workstation';
+        if (variant === 'search') data.elements[0].label = '站内搜索';
+        if (variant === 'tab') data.elements.push({ role: 'AXTab', selected: false });
+        if (variant === 'blank') data.elements.push({ ...page, url: 'about:blank' });
+        if (variant === 'cancel') setTimeout(() => controller.abort(new Error('取消冷启动')), 5);
+      }
+      return { data };
+    };
+    const result = adapter.snapshot({}, call, controller.signal, (_, lease) => {
+      delivered++;
+      assert.equal(lease.href, product);
+    });
+    if (variant === 'loaded') {
+      const snapshot = await result;
+      assert.equal(snapshot.page.url, product);
+      assert.equal(reads, 2);
+      assert.equal(delivered, 1);
+    } else {
+      await assert.rejects(result, variant === 'cancel' ? /abort|取消冷启动/i : /网页区域|空白页/);
+      assert.equal(reads, 1);
+      assert.equal(delivered, 0);
+    }
+    assert.equal(events.some(e => /Chrome 尚未/.test(e.message)), ['loaded', 'cancel'].includes(variant));
+  }
+});
+
+test('Chrome 延长等待后每帧都要核对唯一起始标签，临时命中不能接管其他页面或重置等待时限', async t => {
+  let now = 0;
+  t.mock.method(Date, 'now', () => now);
+  for (const variant of ['path', 'scheme', 'query', 'missingTab', 'laterFrame', 'deadline', 'stable']) {
+    now = 0;
+    const events = [];
+    const adapter = new WebWindow({ fast: true, emit: event => events.push(event) });
+    Object.assign(adapter, { w: { pid, window_id: 22 }, opened: true, browser: chrome, initial: product, expected: product });
+    let delivered = 0, reads = 0;
+    const call = async name => {
+      assert.equal(name, 'get_window_state');
+      const data = scene(product);
+      if (++reads === 1 || (variant === 'deadline' && reads === 3)) {
+        now += 50329;
+        data.elements.length = 3;
+      } else if (variant !== 'stable' && reads === (variant === 'laterFrame' ? 3 : 2)) {
+        if (variant === 'missingTab') data.elements.splice(1, 1);
+        else data.elements[3].url = data.elements[0].value =
+          ({ path: url + 'private/22', scheme: product.replace('https:', 'http:'), query: product + '?order=22',
+             laterFrame: 'https://other.example.org/private/' })[variant] ?? product;
+      }
+      return { data };
+    };
+    const capture = (_image, lease) => {
+      delivered++;
+      assert.equal(lease.href, product);
+    };
+    const read = () => adapter.snapshot({}, call, undefined, capture);
+    if (['laterFrame', 'deadline', 'stable'].includes(variant)) {
+      await read();
+      if (variant === 'stable') {
+        await read();
+        adapter.commitRead({ ...resume, href: product, bundle: chrome.bundle });
+        assert.equal(adapter.chromeStart, undefined);
+      } else {
+        await assert.rejects(read(), /目标已改变|稳定的任务网页/);
+        assert.equal(delivered, 1);
+      }
+    } else {
+      await assert.rejects(read(), /目标已改变/);
+      assert.equal(delivered, 0);
+    }
+    assert.equal(events.filter(e => /Chrome 尚未/.test(e.message)).length, 1);
+  }
+});
+
 test('慢加载时只轮询任务窗口，首屏超过旧的十轮等待也不重开窗口或重复截图', async () => {
   const { rt, calls, events } = storefront((state, n) => {
     if (n < 7) state.elements = state.elements.slice(0, 2);

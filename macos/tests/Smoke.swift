@@ -177,11 +177,15 @@ import Foundation
         precondition(run.state == .stopped && run.issue == nil)
         precondition(run.history.last?.number == 2 && run.history.last?.details?.contains("中途停止") == true)
         let invalid = Run(.apple)
-        invalid.complete(0)
+        precondition(invalid.elapsedMs(at: invalid.started + .milliseconds(1234)) == 1234)
+        invalid.complete(0, at: invalid.started + .milliseconds(2345))
+        precondition(invalid.elapsedMs(at: invalid.started + .seconds(3600)) == 2345)
         precondition(invalid.state == .failed && invalid.issue != nil)
         let success = Run(.apple)
         success.receive(Event(type: "result", answer: "核实成功"))
-        success.complete(0)
+        success.complete(0, at: success.started + .seconds(3665))
+        precondition(taskTime(success.elapsedMs()) == "1:01:05")
+        precondition(taskTime(0) == "00:00" && taskTime(3_599_999) == "59:59")
         precondition(success.state == .success)
         precondition(!success.canContinue)
 
@@ -210,7 +214,7 @@ import Foundation
         try stream.accept(Data(end.utf8)) { page.receive($0) }
         page.complete(0)
         precondition(page.answer == "已核对当前页面 📸" && page.canContinue && page.site == "example.org")
-        page.past = (1...10).map { Exchange(id: UUID(), request: "问题\($0)", response: "回复\($0)") }
+        page.past = (1...10).map { Exchange(id: UUID(), request: "问题\($0)", response: "回复\($0)", steps: $0, elapsedMs: 900) }
         let request = page.requestBody
         let messages = request["messages"] as! [[String: String]]
         precondition(messages.count == 17 && messages[0]["content"] == "问题3")
@@ -233,10 +237,12 @@ import Foundation
         interrupted.receive(Event(type: "action", name: "click"))
         interrupted.state = .stopping
         interrupted.receive(Event(type: "checkpoint", pending: true))
-        interrupted.complete(1)
+        interrupted.complete(1, at: interrupted.started + .milliseconds(59990))
+        precondition(interrupted.elapsedMs(at: interrupted.started + .seconds(600)) == 59990)
         precondition(interrupted.pending && interrupted.state == .stopped && interrupted.canResume)
         precondition(interrupted.site == "example.org" && interrupted.lease?.href == "https://example.org/repository")
         let resumed = interrupted.resumed(profile: defaultModel)
+        precondition(resumed.elapsedMs(at: resumed.started) == 59990)
         precondition(resumed.thread == interrupted.thread && resumed.id != interrupted.id && resumed.past.isEmpty)
         precondition(resumed.plan == interrupted.plan && resumed.steps == 2 && resumed.totalCalls == 2)
         let resumeRequest = resumed.requestBody
@@ -249,7 +255,8 @@ import Foundation
         resumed.receive(Event(type: "observed", number: 1, calls: ["get_window_state"], images: 1))
         precondition(resumed.steps == 3 && resumed.history.last?.number == 3)
         resumed.receive(Event(type: "result", count: 4, images: 1, answer: "已验证", lease: interrupted.lease))
-        resumed.complete(0)
+        resumed.complete(0, at: resumed.started + .milliseconds(1200))
+        precondition(resumed.elapsedMs() == 61190 && taskTime(resumed.elapsedMs()) == "01:01")
         precondition(resumed.totalCalls == 6 && resumed.totalImages == 1 && resumed.canContinue && !resumed.canResume)
         interrupted.reply = "从当前标签检查发布页"
         let rebound = interrupted.resumed(profile: defaultModel, tabs: chosen.draft.tabs)

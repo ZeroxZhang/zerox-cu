@@ -28,10 +28,10 @@ function sizeOf(messages) {
 // 不拆散 assistant 及其整批 toolResult，不把私有推理、截图或模型脚本交给摘要请求。
 function evidence(messages) {
   return messages.map(m => {
-    if (typeof m.content === 'string') return m.content;
+    if (typeof m.content === 'string') return clean(m.content);
     const text = m.content.filter(x => x.type === 'text').map(x => x.text).join(' ');
     const called = m.details?.calls?.join(' → ') || '';
-    return clean([m.role, called, m.isError ? '失败' : '', text.slice(0, 2100)].join(' '));
+    return clean([m.role, called, m.isError ? '失败' : '', clean(text).slice(0, 2100)].join(' '));
   }).join('\n').slice(-44000);
 }
 
@@ -45,8 +45,13 @@ export async function compact(messages, { summarize, runtime, log, signal, sessi
   const initial = trimmed.findIndex(m => m.role === 'user') + 1;
   if (!initial || cut <= initial) return trimmed;
   const past = evidence(trimmed.slice(initial, cut));
+  // 压缩只需知道选项及其回读结果，不附带地址、控件引用或其他浏览器内部数据。
+  const choices = runtime.browser?.choiceLog?.map(({ name, checked, urlChanged }) =>
+    ({ name: clean(name).slice(0, 180), checked, urlChanged }));
   const ledger = '计划 ' + JSON.stringify(runtime.plan) + '\n进度 ' + runtime.reflection + '\n可读取的 store 键 ' +
-    JSON.stringify(Object.keys(runtime.store)).slice(0, 1300);
+    JSON.stringify(Object.keys(runtime.store).filter(key => clean(key) === key)).slice(0, 1300) +
+    (runtime.browser?.initialChoices ? '\n首次回读的选项计数 ' + JSON.stringify(runtime.browser.initialChoices) : '') +
+    (choices?.length ? '\n选项点击及回读（checked 为空表示无法核实） ' + JSON.stringify(choices) : '');
   let summary;
   signal?.throwIfAborted();
   if (runtime.fast) {

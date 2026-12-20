@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">zerox-cu</h1>
 <p align="center">
-  <a href="#zh">中文</a> · <a href="#en">English</a> · <a href="https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.5.1/zerox-cu-1.5.1-macos-universal.zip">下载 v1.5.1 / Download v1.5.1</a> · <a href="#agents-zh">Agent 接入</a> · <a href="#agents-en">Connect agents</a> · <a href="docs/AGENT_INSTALL.md">Agent 安装指南 / Agent install</a> · <a href="#demo">演示 / Demo</a>
+  <a href="#zh">中文</a> · <a href="#en">English</a> · <a href="https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.5.2/zerox-cu-1.5.2-macos-universal.zip">下载 v1.5.2 / Download v1.5.2</a> · <a href="#agents-zh">Agent 接入</a> · <a href="#agents-en">Connect agents</a> · <a href="docs/AGENT_INSTALL.md">Agent 安装指南 / Agent install</a> · <a href="#demo">演示 / Demo</a>
 </p>
 <p align="center">
   说出任务，让 Mac 操作桌面应用、网页和 iPhone 镜像。<br>
@@ -11,16 +11,16 @@
 </p>
 
 <p align="center">
-  <a href="package.json"><img alt="Version 1.5.1" src="https://img.shields.io/badge/version-1.5.1-25272A?style=flat-square"></a>
+  <a href="package.json"><img alt="Version 1.5.2" src="https://img.shields.io/badge/version-1.5.2-25272A?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-218754?style=flat-square"></a>
   <a href="macos/resources/Info.plist"><img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-25272A?style=flat-square"></a>
-  <a href="https://github.com/ZeroxZhang/zerox-cu/releases/tag/v1.5.1"><img alt="Universal macOS" src="https://img.shields.io/badge/Mac-Apple%20silicon%20%2B%20Intel-43474C?style=flat-square"></a>
+  <a href="https://github.com/ZeroxZhang/zerox-cu/releases/tag/v1.5.2"><img alt="Universal macOS" src="https://img.shields.io/badge/Mac-Apple%20silicon%20%2B%20Intel-43474C?style=flat-square"></a>
   <a href="https://github.com/ZeroxZhang/zerox-cu/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/ZeroxZhang/zerox-cu?style=flat-square&amp;color=25272A"></a>
   <a href="https://github.com/ZeroxZhang/zerox-cu/forks"><img alt="GitHub forks" src="https://img.shields.io/github/forks/ZeroxZhang/zerox-cu?style=flat-square&amp;color=43474C"></a>
 </p>
 
 <p align="center">
-  <a href="#install-zh">安装和打开</a> · <a href="#install-en">Install and open</a> · <a href="https://github.com/ZeroxZhang/zerox-cu/releases/tag/v1.5.1">v1.5.1 发布说明 / Release notes</a><br>
+  <a href="#install-zh">安装和打开</a> · <a href="#install-en">Install and open</a> · <a href="https://github.com/ZeroxZhang/zerox-cu/releases/tag/v1.5.2">v1.5.2 发布说明 / Release notes</a><br>
   <sub>内置 Node.js，可在应用内安装驱动、检查权限，接入 DeepSeek、OpenAI、OpenRouter 或自定义服务。<br>Bundled Node.js, in-app driver installation, permission checks and support for DeepSeek, OpenAI, OpenRouter and custom endpoints.</sub>
 </p>
 
@@ -53,19 +53,19 @@ zerox-cu 是一个原生 macOS 应用。用中文描述目标，所选多模态�
 
 ### 安装和打开
 
-**v1.5.1 支持配对后免确认。** 在 Codex、TRAE、Antigravity、Grok Build 或 DeepSeek Harness 里点名 zerox-cu，已配对的连接可以直接执行任务和追问，结果回到原对话。系统浏览器会等待慢页面加载，核实选项变化引起的改址后继续执行。[接入方法和示例](#agents-zh)
+**v1.5.2 会显示每个任务的总用时，并减少网页重复操作。** 选配时可以看到点击后是否真的选中，页内查找会显示匹配数。在 Codex、TRAE、Antigravity、Grok Build 或 DeepSeek Harness 里点名 zerox-cu，已配对的连接可以直接执行任务和追问。主 Agent 能取回结果、核验证据、用时和步数。[接入方法和示例](#agents-zh)
 
-[zerox-cu 1.5.1 通用版 ZIP](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.5.1/zerox-cu-1.5.1-macos-universal.zip) · [SHA-256 校验文件](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.5.1/SHA256SUMS) · [给 Agent 的完整安装指南和命令](docs/AGENT_INSTALL.md#zh)
+[zerox-cu 1.5.2 通用版 ZIP](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.5.2/zerox-cu-1.5.2-macos-universal.zip) · [SHA-256 校验文件](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.5.2/SHA256SUMS) · [给 Agent 的完整安装指南和命令](docs/AGENT_INSTALL.md#zh)
 
-1. 使用 macOS 14 或更高版本。解压后把 `zerox-cu.app` 拖到「应用程序」，双击打开。已有旧版时，可将新版改名为 `zerox-cu-1.5.1.app` 后并排放置。Apple 芯片和 Intel Mac 共用一个安装包，已内置 Node.js 和 npm 依赖。以后可用 Spotlight 搜索，或用 `open` 加上实际安装路径重新打开。
+1. 使用 macOS 14 或更高版本。解压后把 `zerox-cu.app` 拖到「应用程序」，双击打开。已有旧版时，可将新版改名为 `zerox-cu-1.5.2.app` 后并排放置。Apple 芯片和 Intel Mac 共用一个安装包，已内置 Node.js 和 npm 依赖。以后可用 Spotlight 搜索，或用 `open` 加上实际安装路径重新打开。
 2. **首次打开**时，此版本使用本地签名，未经过 Apple 公证。如果系统提示无法验证开发者，请先确认下载来源并核对 SHA-256，再按 [Apple 指南](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)在「系统设置 → 隐私与安全性」中选择「仍要打开」。如果校验不符或系统提示恶意软件，请停止安装。
 3. 打开左下角「环境检查」。缺少驱动时点「安装 Cua Driver」，应用会下载[官方 0.76.3 通用包](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.76.3)，核验 SHA-256 和开发者签名后安装到 `~/Applications/CuaDriver.app`。首先检查 `/Applications/CuaDriver.app`，已有驱动不会被覆盖。
 4. 点击「请求权限」，为 **CuaDriver** 开启「辅助功能」。看图、坐标点击和 iPhone 镜像还需要「屏幕与系统音频录制」。每项都能直接前往系统设置。列表里没有驱动时，用「在访达中显示」找到它，再点系统设置的「+」添加。返回应用后会重新检查。未开启录屏仍能用辅助功能树（AX）操作控件。
 5. 在「设置 → 模型接入」选择服务并配置密钥。点击「应用」只做本机检查。「应用并测试」会发送固定纯色图和测试指令，检查图片输入和工具调用，可能产生少量 API 费用，不发送桌面内容。
 
-**让 Agent 代装 v1.5.1** 时，可以直接把这句话发给它。
+**让 Agent 代装 v1.5.2** 时，可以直接把这句话发给它。
 
-> 请按 [zerox-cu 的 Agent 安装指南](https://github.com/ZeroxZhang/zerox-cu/blob/v1.5.1/docs/AGENT_INSTALL.md) 安装并打开应用，核对版本、驱动和权限，保留已有安装。遇到系统授权和输入密钥时让我亲自处理。
+> 请按 [zerox-cu 的 Agent 安装指南](https://github.com/ZeroxZhang/zerox-cu/blob/v1.5.2/docs/AGENT_INSTALL.md) 安装并打开应用，核对版本、驱动和权限，保留已有安装。遇到系统授权和输入密钥时让我亲自处理。
 
 <a name="agents-zh"></a>
 
@@ -75,22 +75,22 @@ zerox-cu 是一个原生 macOS 应用。用中文描述目标，所选多模态�
 
 #### 第一步　在 Mac 上准备好应用
 
-按[安装步骤](#install-zh)打开应用，在「设置」核对版本为 `1.5.1 (13)`，在「模型接入」选好模型，在「环境检查」核对 CuaDriver 和权限。打开「允许本机 Agent 提交任务」。客户端需要能在这台 Mac 上启动本地进程。
+按[安装步骤](#install-zh)打开应用，在「设置」核对版本为 `1.5.2 (18)`，在「模型接入」选好模型，在「环境检查」核对 CuaDriver 和权限。打开「允许本机 Agent 提交任务」。客户端需要能在这台 Mac 上启动本地进程。
 
 在「设置 → 复制接入配置」先选确认方式，再选客户端。每个客户端分别配置。复制后关闭设置等面板，让排队的任务开始执行。
 
 - **免确认**适合你信任的本机个人客户端。配置中包含私密配对码，App 只保存摘要。任何拿到配对码的本机进程都能免确认提交任务，包括可点击、输入和修改数据的任务。请在 90 秒内直接粘贴到个人配置，保留 `env`，不要发到聊天、同步、贴进项目文件或提交到 Git。App 会在 90 秒后或正常退出时清除它复制的内容，前提是剪贴板未变化。
 - **逐次确认**适合共享或项目配置。只填命令和参数、新增服务的命令行示例以及未配对的旧配置都使用这种方式。无论选择哪种方式，客户端自身的授权和 macOS 权限仍然有效。
 
-**升级或撤销**时，先取回旧任务结果，再更新原 `zerox_cu` 条目。重新复制同一客户端的免确认配置会立即替换旧配对码。在「设置 → 撤销免确认」选择客户端，可让旧连接恢复逐次确认。单独复制「逐次确认」配置不会撤销旧码。排队中的任务到队首时会复查，正在执行的任务需单独停止。
+**升级和撤销免确认**　可以并排安装多个版本。启动新版或更改配对前，请先用原连接取回需要的结果，等旧任务结束，停用旧路径的 MCP 服务并退出其他 App 副本。仍在运行的旧版可能保留之前的免确认权限。升级时把原 `zerox_cu` 条目中的命令路径改为新版，保留已配对客户端私有的 `env`。未配对的连接仍需逐次确认。在当前 App 重新复制同一客户端的免确认配置会立即替换旧配对码。在「设置 → 撤销免确认」选择客户端，可让旧连接恢复逐次确认。单独复制「逐次确认」配置不会撤销旧码。排队中的任务到队首时会复查，正在执行的任务需单独停止。
 
 #### 第二步　先接入 Codex
 
-**使用免确认。** 选择「复制接入配置 → 免确认 → Codex · TOML」，把整个片段合并到 `~/.codex/config.toml`，已有 `[mcp_servers.zerox_cu]` 时更新原条目，避免重复。通过「复制接入配置 → 在访达中显示 Skill」将整个 `zerox-cu` 文件夹复制到 `~/.agents/skills/`。升级时一并更新[仅显式调用的 Skill](skills/zerox-cu/SKILL.md)，保留自己的修改。
+**首次启用免确认。** 选择「复制接入配置 → 免确认 → Codex · TOML」，把整个片段合并到 `~/.codex/config.toml`，已有 `[mcp_servers.zerox_cu]` 时更新原条目，避免重复。通过「复制接入配置 → 在访达中显示 Skill」将整个 `zerox-cu` 文件夹复制到 `~/.agents/skills/`。升级时一并更新[仅显式调用的 Skill](skills/zerox-cu/SKILL.md)，保留自己的修改。
 
 **使用逐次确认。** 可从「逐次确认」子菜单复制 Codex 配置，或在装有 [Codex CLI](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) 的终端执行下方命令。脚本会为新连接注册服务并安装 Skill。
 
-第一行按实际安装路径填写。拖入「应用程序」且未改名时可以直接运行。改名后拖入时，用 `APP="/Applications/zerox-cu-1.5.1.app"`。使用安装指南中的脚本时，用 `APP="$HOME/Applications/zerox-cu-1.5.1.app"`。
+第一行按实际安装路径填写。拖入「应用程序」且未改名时可以直接运行。改名后拖入时，用 `APP="/Applications/zerox-cu-1.5.2.app"`。使用安装指南中的脚本时，用 `APP="$HOME/Applications/zerox-cu-1.5.2.app"`。
 
 脚本会保留已有同名服务和 Skill。确认输出的 `command` 指向当前版本，`args` 仅有 `mcp`。路径不对时，在原配置里更新这一项，保留其他服务。
 
@@ -98,7 +98,8 @@ zerox-cu 是一个原生 macOS 应用。用中文描述目标，所选多模态�
 APP="/Applications/zerox-cu.app"
 BIN="$APP/Contents/MacOS/zerox-cu"
 SKILL="$HOME/.agents/skills/zerox-cu"
-if [ -x "$BIN" ] && [ "$(plutil -extract CFBundleShortVersionString raw -o - "$APP/Contents/Info.plist")" = "1.5.1" ]; then
+if [ -x "$BIN" ] && [ "$(plutil -extract CFBundleShortVersionString raw -o - "$APP/Contents/Info.plist")" = "1.5.2" ] &&
+   [ "$(plutil -extract CFBundleVersion raw -o - "$APP/Contents/Info.plist")" = "18" ]; then
   if codex mcp list >/dev/null; then
     if ! codex mcp get zerox_cu >/dev/null 2>&1; then
       codex mcp add zerox_cu -- "$BIN" mcp
@@ -109,11 +110,11 @@ if [ -x "$BIN" ] && [ "$(plutil -extract CFBundleShortVersionString raw -o - "$A
     fi
   fi
 else
-  echo "Check APP path and version (1.5.1)" >&2
+  echo "Check APP path, version 1.5.2 and build 18" >&2
 fi
 ```
 
-重载 MCP 服务或重启客户端，新建对话，发送「`$zerox-cu` 只检查连接，告诉我版本、模型、权限和 approvalMode，不要提交任务」。`zerox_cu_status` 应返回 `ready`、`1.5.1` 和当前模型。免确认连接应显示 `approvalMode: automatic`。若仍为 `manual`，检查是否仍在运行旧版、是否遗漏 `env` 或已撤销配对。状态检查不会调用执行模型。
+重载 MCP 服务或重启客户端，新建对话，发送「`$zerox-cu` 只检查连接，告诉我版本、模型、权限和 approvalMode，不要提交任务」。`zerox_cu_status` 应返回 `ready`、`1.5.2` 和当前模型。免确认连接应显示 `approvalMode: automatic`。若仍为 `manual`，检查是否仍在运行旧版、是否遗漏 `env` 或已撤销配对。状态检查不会调用执行模型。
 
 #### 其他 Agent 怎么接
 
@@ -174,11 +175,13 @@ fi
 | `zerox_cu_continue` | `canContinue` 为真时，带原 `taskId`、新 `requestId`、本轮目标和验收条件追问。沿用原目标窗口、权限和模型，按当前配对状态决定是否确认。 |
 | `zerox_cu_cancel` | 传 `taskId` 请求停止，再查终态。取消一次 MCP 等待或关闭对话不会停止已提交的任务。也可以在 App 停止，已发生的操作无法撤回。 |
 
+开始执行后，`zerox_cu_get_task` 会返回 `progress.elapsedMs`（本轮总用时，毫秒）、`progress.steps`（脚本步数）和 `progress.calls`（底层调用次数）。一次脚本可以读取界面并执行多次操作。缺少用时表示尚无数据。[查看计时口径和网页核验方法](docs/AGENT_ACCESS.md#web-zh)
+
 核对 `modelUsed` 中的服务、模型和推理档位与 `configuredModel` 是否一致。zerox-cu 会检查发往所选服务的请求地址和模型 ID。`thinking` 记录 App 选择的档位，服务内部的路由和档位映射由上游决定。只有 `status: completed`、`verification.verified: true` 且 `result` 与 `verification.evidence` 满足要求时才报完成。`partial` 要说明缺口，`needs_input` 要补信息，`uncertain` 要先人工核对，避免重复写入。`invalid_ticket` 或 `model_changed` 表示不能用原编号提交新任务。若是超时后的重试，先查原任务是否已执行。
 
 **任务等待或中断时**　`needs_approval` 搭配 `review_task` 时才需要确认任务。`select_tabs` 表示需要你选择已有标签页，即使配对后也一样。传入明确的 `url` 可以省去选页。系统浏览器遇到慢加载会在原任务窗口重读，能核实同一页面的动态改址时更新控件和截图。目标无法核实时，主 Agent 会收到[具体原因和处理方法](docs/AGENT_ACCESS.md#web-zh)。有未核实的操作时先检查原页面，避免重复提交。
 
-**范围和隐私**　网页用 `mode: web`，提供 `url` 或在 App 中选择已有标签页。桌面用 `mode: desktop`，可用 `target` 中的 `pid` 和 `window_id` 限定窗口。默认只读。启动桌面应用、点击或输入需要明确授权并设 `readOnly: false`，任务内不会逐次弹窗。只传必要背景，`context` 最多 12,000 字节。不要放入密钥、Cookie 或完整会话。任务、必要的界面内容和图像可能发送给所选模型服务并产生费用。
+**范围和隐私**　网页用 `mode: web`，提供 `url` 或在 App 中选择已有标签页。桌面用 `mode: desktop`，可用 `target` 中的 `pid` 和 `window_id` 限定窗口。默认只读。启动桌面应用、点击或输入需要明确授权并设 `readOnly: false`，任务内不会逐次弹窗。只传必要背景，`context` 最多 12,000 字节。不要放入密钥、Cookie、带访问凭据的网址或完整会话。任务、必要的界面内容和图像可能发送给所选模型服务并产生费用。
 
 结果由原客户端凭原连接配置和任务 ID 查询，不会广播给其他 Agent。App 仅在本次运行期间保留最近 20 条终态结果，清空记录或退出会失效。看不到工具时先核对 App 路径和服务开关，重载客户端。任务一直 `queued` 时，关闭「设置」「环境检查」等面板并检查是否有其他任务在运行。更多示例见[完整请求 JSON、故障处理和验收命令](docs/AGENT_ACCESS.md#zh)。
 
@@ -208,6 +211,9 @@ OpenRouter 会把请求路由到上游服务商。更换 OpenRouter 模型可以
 - **操作桌面应用**。选择「桌面应用」，试试「打开计算器，计算 1234 × 5678」。使用 iPhone 镜像前，先确认在本机能手动打开并操作镜像。
 - **使用右键**。工具库已内置网页和桌面右键。试试「右键点击这个按钮，告诉我有哪些可用选项」。浏览器原生菜单可能不会出现在截图里，可以在执行记录中查看识别到的菜单类型和可用选项数量。网页模式只支持部分原生菜单命令，在 Chrome 中选「检查」可以打开开发者工具，当前还不能直接读取面板里的源码或控制台。
 - **查看跳转后的页面**。点击链接或提交后，应用会重新读取网页，跟踪重定向和能核实来源的新标签页或窗口。右侧显示计划、执行记录和最近 6 张预览。发送给模型的截图仅包含任务页面，无法核实裁剪边界时只提供文字和控件。
+- **查看总用时（v1.5.2）**。网页和桌面任务运行时看顶部的「总用时」。完成、失败或停止后，结果旁会保留本轮用时，执行过脚本时同时显示步数。继续同一任务会累计执行时间，排队和中断等待不计入。追问单独计时，之前各轮的记录仍在对话里。命令行将总用时写入标准错误，`--quiet` 可关闭。
+- **核对网页选项（v1.5.2）**。网页提供单选框和复选框状态时，执行记录会显示首次读取的选项数量和已选数量。通过控件选配后，zerox-cu 会短暂等待关联控件、正文和网址更新，记录点击的选项与回读状态。已选中的单选项会跳过。若单选项点击后仍明确未选中，页面未变时会跳过重复点击。状态不明确时，记录会注明未核实。
+- **减少重复查找（v1.5.2）**。页内查找覆盖已加载的屏外文字。执行记录显示匹配数，内容截断时会标明范围有限。反复查到相同结果或持续查空时，zerox-cu 会提示换方法，持续没有进展时会停止新的操作，要求模型根据已有证据作答并指出缺口。能核实滚动位置时，重复经过同一路径的滚动也会被跳过。
 - **继续任务**。任务未完成或点过「停止任务」时，可在原对话下方补充说明或直接点「继续任务」。应用会保留计划、执行记录和预览，先核对当前界面再接着做。系统浏览器页面已关闭或切换时，点「重新选择标签页」指定目标。已完成的任务仍可追问。退出应用后，对话和进度会清除。
 - **网页默认使用系统浏览器**，可以沿用已有登录状态。没有选择现有标签时，浏览器会新建任务窗口，可能短暂切到前台。此时 Chrome 会优先使用已有链接，目标地址没有对应链接时可能再开一个专用窗口。
 - **需要保持当前焦点时**，在网页任务右上角的浏览器菜单中选「独立后台窗口」。它使用 macOS WebKit，不共享系统浏览器的登录状态。新窗口链接留在同一个任务窗口，文件选择、下载和外部应用跳转受限。任务完成后可点「查看网页」。关闭独立窗口会结束临时会话，也不能再追问操作这个页面。
@@ -254,10 +260,10 @@ OpenRouter 会把请求路由到上游服务商。更换 OpenRouter 模型可以
 
 ### 从源码安装
 
-已有 v1.5.1 源码和 Xcode Command Line Tools 时，请从项目根目录运行下方命令。工具链要求见 [Agent 安装指南](docs/AGENT_INSTALL.md#source)。
+已有 v1.5.2 源码和 Xcode Command Line Tools 时，请从项目根目录运行下方命令。工具链要求见 [Agent 安装指南](docs/AGENT_INSTALL.md#source)。
 
 ```bash
-bash macos/install.sh --app "$HOME/Applications/zerox-cu-1.5.1.app"
+bash macos/install.sh --app "$HOME/Applications/zerox-cu-1.5.2.app"
 ```
 
 省略 `--app` 时，脚本默认构建到 `~/Applications/zerox-cu.app` 并打开。缺少 Node.js 22.19+ 或 npm 时会下载、校验临时 Node.js，并在临时副本中按锁文件安装依赖。缺少 Swift 工具链时会请求系统安装，完成后重新运行脚本。用 `--check` 只检查，`--no-open` 只安装，`--skip-driver` 稍后安装驱动。已有文件不会被覆盖。
@@ -279,6 +285,8 @@ return await screen.scan({ pages: 6, find: "茉莉咖啡" })
 ```
 
 `screen.read({pid,window_id})` 可绑定指定窗口。`screen.tap(x,y)` 使用最新截图的窗口内像素坐标。`screen.path(["入口","栏目"])` 用于连续导航。历史截图仅在本次任务的内存中复查，`store/load` 同样限本次任务。
+
+在网页任务的 `run_script` 中，先看 `web.open()` 或 `web.read()` 返回的 `choices`。要选单选项，使用当前快照中可用、状态明确的 `ref` 执行 `return await web.choose(ref)`。检查 `lastChoice.checked` 和更新后的页面文字，`null` 表示无法核实。查找时可用 `web.read({query:"容量|存储"})` 一次查多个词，结合 `find.matches` 和 `find.partial` 判断是否需要继续读取。这些方法由 App 内的执行模型使用，外部 Agent 仍通过六个 MCP 工具委派任务。
 
 网页脚本用 `web.rightClick(ref)` 或 `web.rightClick({x,y})` 右键点击并回读页面。用 `web.click(ref)` 选择最新 `contextMenu.items` 中的选项。用 `web.dismissMenu()` 关闭这次操作打开的浏览器原生菜单。菜单摘要从右键点击起最多有效两分钟。继续时会重新核实窗口、页面和菜单，使用本次读取的新引用。桌面脚本可用 `screen.rightClick(x,y)`，或用 `cua("right_click",{...w,element_token})` 后回读窗口。
 
@@ -341,19 +349,19 @@ zerox-cu is a native macOS app. Describe a goal and your chosen multimodal model
 
 ### Install and open
 
-**v1.5.1 adds optional automatic approval for paired connections.** Ask Codex, TRAE, Antigravity, Grok Build or DeepSeek Harness to use zerox-cu. Paired tasks and follow-ups run directly and return results in the original chat. The system browser waits for slow pages and follows verified URL changes after option selection. [Setup and examples](#agents-en)
+**v1.5.2 shows the total time for each task and reduces repeated web actions.** See whether a selection took effect and how many matches a page search found. Ask Codex, TRAE, Antigravity, Grok Build or DeepSeek Harness to use zerox-cu. Paired connections can run tasks and follow-ups directly. The caller can retrieve the result, evidence, elapsed time and step count. [Setup and examples](#agents-en)
 
-[zerox-cu 1.5.1 universal ZIP](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.5.1/zerox-cu-1.5.1-macos-universal.zip) · [SHA-256 checksums](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.5.1/SHA256SUMS) · [Full Agent installation guide and commands](docs/AGENT_INSTALL.md#en)
+[zerox-cu 1.5.2 universal ZIP](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.5.2/zerox-cu-1.5.2-macos-universal.zip) · [SHA-256 checksums](https://github.com/ZeroxZhang/zerox-cu/releases/download/v1.5.2/SHA256SUMS) · [Full Agent installation guide and commands](docs/AGENT_INSTALL.md#en)
 
-1. On macOS 14 or later, unzip and drag `zerox-cu.app` to Applications, then double-click it. To keep an older copy, rename the new one to `zerox-cu-1.5.1.app` before moving it. The same download works on Apple silicon and Intel Macs and bundles Node.js and npm dependencies. Reopen with Spotlight or run `open` with the actual installation path.
+1. On macOS 14 or later, unzip and drag `zerox-cu.app` to Applications, then double-click it. To keep an older copy, rename the new one to `zerox-cu-1.5.2.app` before moving it. The same download works on Apple silicon and Intel Macs and bundles Node.js and npm dependencies. Reopen with Spotlight or run `open` with the actual installation path.
 2. **First launch** may show a warning because this build is ad hoc signed and has no Apple notarization. If macOS cannot verify the developer, check the source and SHA-256 first, then follow [Apple’s instructions](https://support.apple.com/en-us/102445) for Open Anyway in System Settings → Privacy & Security. Stop if the checksum differs or macOS reports malware.
 3. Open Environment Check (环境检查) at the bottom left. If the driver is missing, click Install Cua Driver (安装 Cua Driver). The app downloads the [official 0.76.3 universal archive](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.76.3), checks SHA-256 and the developer signature, then installs to `~/Applications/CuaDriver.app`. It checks `/Applications/CuaDriver.app` first and preserves existing drivers.
 4. Click Request Permissions (请求权限) and enable Accessibility for **CuaDriver**. Screenshots, pixel clicks and iPhone Mirroring also need Screen & System Audio Recording. Each permission links to System Settings. If the driver is missing, reveal it in Finder (在访达中显示) and add it with “+” in System Settings. Switching back triggers another check. Without recording, the Accessibility (AX) tree remains available.
 5. In Settings → Model Setup (设置 → 模型接入), choose a service and set a key. Apply (应用) checks locally. Apply and Test (应用并测试) sends a fixed solid-color image and instructions to verify image input and tool calling. This may incur a small API charge and sends no desktop content.
 
-**To delegate installation of v1.5.1**, send this to your agent.
+**To delegate installation of v1.5.2**, send this to your agent.
 
-> Follow [the zerox-cu Agent installation guide](https://github.com/ZeroxZhang/zerox-cu/blob/v1.5.1/docs/AGENT_INSTALL.md#en) to install and open the app. Check the version, driver and permissions. Preserve existing installations and let me handle system approvals and key entry.
+> Follow [the zerox-cu Agent installation guide](https://github.com/ZeroxZhang/zerox-cu/blob/v1.5.2/docs/AGENT_INSTALL.md#en) to install and open the app. Check the version, driver and permissions. Preserve existing installations and let me handle system approvals and key entry.
 
 <a name="agents-en"></a>
 
@@ -363,22 +371,22 @@ On the same Mac, your main agent interprets the request, selects relevant contex
 
 #### Step 1. Prepare the Mac app
 
-[Install and open the app](#install-en). Check for `1.5.1 (13)` in Settings (设置), choose a model in Model Setup (模型接入) and verify CuaDriver and its permissions in Environment Check (环境检查). Enable “允许本机 Agent 提交任务”. The client must be able to launch a local process on this Mac.
+[Install and open the app](#install-en). Check for `1.5.2 (18)` in Settings (设置), choose a model in Model Setup (模型接入) and verify CuaDriver and its permissions in Environment Check (环境检查). Enable “允许本机 Agent 提交任务”. The client must be able to launch a local process on this Mac.
 
 In Settings → Copy connection settings (设置 → 复制接入配置), select an approval mode, then a client. Configure each client separately. Close settings and other panels so queued jobs can start.
 
 - **Automatic (免确认)** is for trusted local clients. The snippet contains a private pairing code. The app stores its digest. Any local process holding the code can submit tasks without review, including tasks that click, type or change data. Paste directly into personal settings within 90 seconds and keep `env`. Keep it out of chat, sync, project files and Git. The app clears its clipboard entry after 90 seconds or on normal exit if the clipboard has stayed unchanged.
 - **Manual (逐次确认)** suits shared or project settings. Command and argument alone, the CLI registration examples and older unpaired configurations all use manual approval. Client approvals and macOS permissions still apply in both modes.
 
-**Upgrades and revocation.** Retrieve existing results before updating the original `zerox_cu` entry. Copying a new automatic snippet for the same client immediately rotates its code. To return the old connection to manual review, select the client in Settings → 撤销免确认. Copying a manual snippet alone does not revoke the old code. Queued tasks are checked again when they reach the front. Stop any running task separately.
+**Upgrades and revocation.** Versions can be installed side by side. Before starting the new app or changing pairings, retrieve outstanding results over the original connection, let old jobs finish, disable the MCP server at the old path and quit other copies of the app. An older running copy may retain automatic approval. To upgrade, update the command path in the existing `zerox_cu` entry and keep the paired client’s private `env`. Unpaired connections keep manual approval. Copying a new automatic snippet for the same client immediately rotates its code in the current app. To return the old connection to manual review, select the client in Settings → 撤销免确认. Copying a manual snippet alone does not revoke the old code. Queued tasks are checked again when they reach the front. Stop any running task separately.
 
 #### Step 2. Connect Codex
 
-**Automatic approval.** Choose 复制接入配置 → 免确认 → Codex · TOML. Merge the complete snippet into `~/.codex/config.toml`. Update any existing `[mcp_servers.zerox_cu]` entry in place. Choose 复制接入配置 → 在访达中显示 Skill to reveal the bundled skill in Finder and copy the entire `zerox-cu` folder into `~/.agents/skills/`. On upgrade, update the [explicit-only skill](skills/zerox-cu/SKILL.md) and keep any local changes.
+**Enable automatic approval for the first time.** Choose 复制接入配置 → 免确认 → Codex · TOML. Merge the complete snippet into `~/.codex/config.toml`. Update any existing `[mcp_servers.zerox_cu]` entry in place. Choose 复制接入配置 → 在访达中显示 Skill to reveal the bundled skill in Finder and copy the entire `zerox-cu` folder into `~/.agents/skills/`. On upgrade, update the [explicit-only skill](skills/zerox-cu/SKILL.md) and keep any local changes.
 
 **Manual approval.** Copy the Codex snippet from 逐次确认 or use the [Codex CLI](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) commands below to add a new server and install the skill.
 
-Set the first line to your actual path. Keep the default if you dragged the original app to Applications. For a renamed copy in that folder, use `APP="/Applications/zerox-cu-1.5.1.app"`. For the install script in the guide, use `APP="$HOME/Applications/zerox-cu-1.5.1.app"`.
+Set the first line to your actual path. Keep the default if you dragged the original app to Applications. For a renamed copy in that folder, use `APP="/Applications/zerox-cu-1.5.2.app"`. For the install script in the guide, use `APP="$HOME/Applications/zerox-cu-1.5.2.app"`.
 
 The script preserves an existing server and skill of the same name. Check that `command` points to this version and `args` contains only `mcp`. If the path is stale, update just that server in the existing configuration.
 
@@ -386,7 +394,8 @@ The script preserves an existing server and skill of the same name. Check that `
 APP="/Applications/zerox-cu.app"
 BIN="$APP/Contents/MacOS/zerox-cu"
 SKILL="$HOME/.agents/skills/zerox-cu"
-if [ -x "$BIN" ] && [ "$(plutil -extract CFBundleShortVersionString raw -o - "$APP/Contents/Info.plist")" = "1.5.1" ]; then
+if [ -x "$BIN" ] && [ "$(plutil -extract CFBundleShortVersionString raw -o - "$APP/Contents/Info.plist")" = "1.5.2" ] &&
+   [ "$(plutil -extract CFBundleVersion raw -o - "$APP/Contents/Info.plist")" = "18" ]; then
   if codex mcp list >/dev/null; then
     if ! codex mcp get zerox_cu >/dev/null 2>&1; then
       codex mcp add zerox_cu -- "$BIN" mcp
@@ -397,11 +406,11 @@ if [ -x "$BIN" ] && [ "$(plutil -extract CFBundleShortVersionString raw -o - "$A
     fi
   fi
 else
-  echo "Check APP path and version (1.5.1)" >&2
+  echo "Check APP path, version 1.5.2 and build 18" >&2
 fi
 ```
 
-Reload the MCP server or restart the client, then start a fresh conversation. Try “`$zerox-cu` check the connection and report version, model, permissions and approvalMode without submitting a task.” Expect `zerox_cu_status` to return `ready`, `1.5.1` and the current model. A paired connection shows `approvalMode: automatic`. If it still shows `manual`, check the app version, `env` and any revocation. This check makes no execution model call.
+Reload the MCP server or restart the client, then start a fresh conversation. Try “`$zerox-cu` check the connection and report version, model, permissions and approvalMode without submitting a task.” Expect `zerox_cu_status` to return `ready`, `1.5.2` and the current model. A paired connection shows `approvalMode: automatic`. If it still shows `manual`, check the app version, `env` and any revocation. This check makes no execution model call.
 
 #### Connect other agents
 
@@ -462,11 +471,13 @@ Replace the placeholder with the actual `requestId` from `zerox_cu_status`. Thes
 | `zerox_cu_continue` | When `canContinue` is true, send the prior `taskId`, a fresh `requestId`, this turn’s goal and acceptance criteria. The task keeps the target, permissions and model. Approval follows the current pairing state. |
 | `zerox_cu_cancel` | Request a stop by `taskId` and recheck the final status. Cancelling an MCP wait or closing the chat leaves submitted jobs intact. You can also stop in the app. Earlier actions cannot be undone. |
 
+Once execution starts, `zerox_cu_get_task` returns `progress.elapsedMs` (elapsed milliseconds this turn), `progress.steps` (scripts) and `progress.calls` (driver calls). One script may read the UI and perform several actions. A missing duration means no timing data is available yet. [Timing and web verification](docs/AGENT_ACCESS.md#web-en)
+
 Compare the provider, model and reasoning level in `modelUsed` with `configuredModel`. zerox-cu checks the outbound endpoint and model ID. `thinking` records the level selected in the app. The provider controls internal routing and reasoning behavior. Require `status: completed`, `verification.verified: true` and matching `result` and `verification.evidence` before reporting success. Describe gaps for `partial`, obtain missing input for `needs_input` and inspect the UI after an `uncertain` write. `invalid_ticket` or `model_changed` blocks new work with that ID. If a prior request timed out, check whether it ran before submitting anything else.
 
 **Waiting or interrupted tasks.** `needs_approval` with `review_task` requires review. `select_tabs` asks you to pick existing tabs even on paired connections. Supply a specific `url` to skip selection. The system browser retries reads in the original window during loading and refreshes controls and screenshots after verified URL changes. If it loses the target, the caller receives a [specific reason with recovery steps](docs/AGENT_ACCESS.md#web-en). Check the original page before repeating any unverified action.
 
-**Scope and privacy**　For `mode: web`, supply a `url` or select open tabs in the app. For `mode: desktop`, optionally pin one window with `pid` and `window_id` in `target`. Read-only is the default. Launching desktop apps, clicking or typing requires your explicit authorization and `readOnly: false`. There is no separate prompt for each action. Keep `context` within 12,000 bytes. Omit secrets, cookies and full conversations. Tasks, necessary UI content and images may be sent to your model provider and incur charges.
+**Scope and privacy**　For `mode: web`, supply a `url` or select open tabs in the app. For `mode: desktop`, optionally pin one window with `pid` and `window_id` in `target`. Read-only is the default. Launching desktop apps, clicking or typing requires your explicit authorization and `readOnly: false`. There is no separate prompt for each action. Keep `context` within 12,000 bytes. Omit secrets, cookies, URLs containing credentials and full conversations. Tasks, necessary UI content and images may be sent to your model provider and incur charges.
 
 The caller retrieves results using the original connection settings and task ID. Other agents receive no broadcast. The app retains up to 20 recent terminal records in memory for this session. Clearing history or quitting expires them. If tools are missing, check the app path and access switch, then reload the client. If a task stays `queued`, close any open settings or diagnostic panels and check for other active jobs. See [sample request JSON, troubleshooting and test commands](docs/AGENT_ACCESS.md#en).
 
@@ -496,6 +507,9 @@ New keys expire when the app quits unless you choose macOS Keychain storage. Wit
 - **Use a desktop app.** Choose Desktop (桌面应用) and try “Open Calculator and compute 1234 × 5678.” Before using iPhone Mirroring, verify you can operate it manually on this Mac.
 - **Right-click a target.** The tool library includes right-click actions for both web and desktop tasks. Try “Right-click this button and tell me which options are available.” Native browser menus may be absent from screenshots. The activity log shows the detected menu type and the number of available options. Web mode supports a limited set of native commands. In Chrome, selecting Inspect can open DevTools. Web mode cannot read source code or console output directly from that panel.
 - **Follow page changes.** After clicks and submissions, the app reads the page again and follows redirects and new tabs or windows it can verify as part of the task. The right pane shows the plan, activity log and six latest previews. Screenshots sent to the model are cropped to the task page. If the crop cannot be verified, the model receives only text and controls.
+- **Check total time (v1.5.2).** The top bar shows elapsed time (总用时) during web and desktop tasks. After success, failure or cancellation, the result shows the elapsed time and, if any scripts ran, the step count. Resuming a task adds the active time from each attempt, excluding time spent queued or paused. Each follow-up has its own timer, with earlier times shown in the conversation. The CLI writes elapsed time to stderr unless you use `--quiet`.
+- **Check web selections (v1.5.2).** For pages that expose radio buttons and checkboxes, the activity log shows how many options were initially visible to the engine and how many were selected. After a selection by control reference, zerox-cu briefly waits for dependent controls, text and the URL to update. It records the option and its observed state. It skips a selected radio button and avoids clicking a radio button again when it clearly remained unselected and the page has not changed. Unclear states are marked unverified.
+- **Reduce repeated searches (v1.5.2).** Page searches include loaded offscreen text. The activity log shows match counts and flags partial results. Repeated matches or misses prompt a change of approach. If progress stalls, zerox-cu blocks further actions and asks the model to report existing evidence and gaps. When the scroll position can be verified, zerox-cu also skips repeated trips along the same path.
 - **Resume a task.** If a task fails or you click Stop (停止任务), click Resume Task (继续任务) in the same conversation. You can add instructions first. The app keeps the plan, activity log and previews, then checks the current screen before continuing. If the browser page closed or changed, use Reselect Tabs (重新选择标签页) to identify the target. Completed tasks still support follow-up questions. Quitting the app clears conversations and progress.
 - **Web tasks use the system browser by default** and can use existing logins. If you haven't selected open tabs, the browser opens a task window and may briefly come to the foreground. In this mode Chrome uses existing links where possible and may open another task window if the page has no matching link.
 - **To keep focus on your work**, choose Independent Background Window (独立后台窗口) from the browser menu at the top right of the web task. It uses a separate macOS WebKit session without system browser logins. New-window links stay in this window. File pickers, downloads and external app launches are restricted. Click View Page (查看网页) after the task. Closing the independent window ends the temporary session and prevents further operations on that page.
@@ -542,10 +556,10 @@ The first comparison changes both the software version and reasoning setting, so
 
 ### Install from source
 
-From the root of a v1.5.1 checkout with Xcode Command Line Tools installed, run the following command. See the [Agent guide](docs/AGENT_INSTALL.md#source) for toolchain setup.
+From the root of a v1.5.2 checkout with Xcode Command Line Tools installed, run the following command. See the [Agent guide](docs/AGENT_INSTALL.md#source) for toolchain setup.
 
 ```bash
-bash macos/install.sh --app "$HOME/Applications/zerox-cu-1.5.1.app"
+bash macos/install.sh --app "$HOME/Applications/zerox-cu-1.5.2.app"
 ```
 
 Without `--app`, the script builds and opens `~/Applications/zerox-cu.app`. If Node.js 22.19+ or npm is missing it downloads and verifies a temporary runtime. It installs locked dependencies in a temporary copy. If Swift tools are missing, it requests their installation. Rerun the script after the system installer finishes. Use `--check` for preflight, `--no-open` to skip launch or `--skip-driver` to install the driver later. Existing apps are preserved.
@@ -567,6 +581,8 @@ return await screen.scan({ pages: 6, find: "茉莉咖啡" })
 ```
 
 Bind a specific window with `screen.read({pid,window_id})`. `screen.tap(x,y)` uses window-relative pixels from the latest live screenshot. Use `screen.path(["entry","section"])` for a sequence of navigation steps. Historical screenshots for review and `store/load` values are scoped to the current task.
+
+In a web task’s `run_script`, inspect `choices` from `web.open()` or `web.read()`. To select an enabled radio button with a known state, use its current `ref` in `return await web.choose(ref)`. Check `lastChoice.checked` and the updated text. A `null` state means the selection could not be verified. Use `web.read({query:"memory|storage"})` to search for multiple terms and check `find.matches` and `find.partial` before reading further. The app’s execution model uses these methods internally. External agents still delegate through the six MCP tools.
 
 Web scripts use `web.rightClick(ref)` or `web.rightClick({x,y})` to right-click and read back the page. Use `web.click(ref)` with a fresh reference from `contextMenu.items`. Use `web.dismissMenu()` to close a native browser menu opened by the task. A menu fingerprint stays valid for up to two minutes. On resume, the app rechecks the window, page and menu and uses fresh references. Desktop scripts can use `screen.rightClick(x,y)` or call `cua("right_click",{...w,element_token})` and read the window again.
 

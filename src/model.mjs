@@ -166,5 +166,6 @@ export function answerText(message) {
 
 export function clean(value) {
   return String(value).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '')
+    .replace(/([?&#](?:access_token|id_token|refresh_token|token)=)[^\s&#"'\\]+/ig, '$1[已隐藏]')
     .replace(/(?:zcu_pair_[0-9a-f]{64}|(?<![a-z0-9])sk-[\w-]{8,}|Bearer\s+[^\s"'\\]+|(?:api[-_]?key|authorization)["']?\s*[:=]\s*["']?[^\s"',}]+)/ig, '[已隐藏]');
 }

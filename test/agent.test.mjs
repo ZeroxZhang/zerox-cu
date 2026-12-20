@@ -4,6 +4,7 @@ import { fauxAssistantMessage as assistant, fauxToolCall as tool, createFauxCore
 import { CodeMode } from '../src/codemode.mjs';
 import { runTask, enforcePTC } from '../src/agent.mjs';
 import { compact, userMessage } from '../src/context.mjs';
+import { WebProgress } from '../src/web-progress.mjs';
 
 const script = src => assistant(tool('run_script', { script: src }), { stopReason: 'toolUse' });
 const read = 'return await cua("get_window_state",{pid:1,window_id:7})';
@@ -48,6 +49,78 @@ test('模型早答时要求真实回读，手动构造 run_script 之外的工�
   const r = await s.run();
   assert.deepEqual(s.calls, ['get_window_state', 'click', 'get_window_state']);
   assert.equal(r.answer, '已核验');
+});
+
+test('重复空查找与不同脚本输出交替时按网页进度纠偏，最后保留可核验的部分结果', async () => {
+  const progress = new WebProgress();
+  const attempts = Array.from({ length: 6 }, (_, i) => script('return ' + i));
+  const s = setup([...attempts, ctx => {
+    const history = JSON.stringify(ctx.messages.filter(m => m.role === 'user'));
+    assert.match(history, /停止反复滚动/);
+    assert.match(history, /只整理现有证据/);
+    return assistant('{"status":"partial","summary":"只查到名称","result":{"name":"样品"},"evidence":["已展示名称，未找到规格"]}');
+  }]);
+  s.runtime.browser = { progress };
+  s.runtime.delegation = { readOnly: true };
+  s.runtime.execute = async script => {
+    const find = { key: script.endsWith('0') || script.endsWith('2') ? 'a' : 'b', matches: 0, scope: 'document' };
+    progress.observe({ facts: { document: 'same', headings: [] }, find }, { find });
+    s.runtime.observed = true;
+    return { content: [{ type: 'text', text: script }], details: { calls: ['get_window_state'] } };
+  };
+  const result = await s.run({ task: '核查名称和规格' });
+  assert.equal(result.report.status, 'partial');
+  assert.equal(result.report.result.name, '样品');
+  assert.equal(result.turns, 7);
+});
+
+test('相同网页只读结果连续重复时保留已有证据，不以执行错误中断', async () => {
+  const s = setup([...Array.from({ length: 6 }, () => script('回读')), ctx => {
+    assert.match(JSON.stringify(ctx.messages.filter(m => m.role === 'user')), /只整理现有证据/);
+    return assistant('读到产品名，没找到容量');
+  }]);
+  s.runtime.browser = { progress: new WebProgress() };
+  s.runtime.execute = async () => {
+    s.runtime.observed = true;
+    return { content: [{ type: 'text', text: '相同结果' }], details: { calls: ['get_window_state'] } };
+  };
+  assert.equal((await s.run()).answer, '读到产品名，没找到容量');
+});
+
+test('进入网页收尾后即使模型忽略 tool_choice 也不能再执行脚本', async () => {
+  const s = setup([...Array.from({ length: 6 }, () => script(read)), script(write), assistant('只核实已有资料')]);
+  s.runtime.browser = { progress: new WebProgress() };
+  const executed = [];
+  s.runtime.execute = async code => {
+    executed.push(code);
+    s.runtime.observed = true;
+    return { content: [{ type: 'text', text: '相同结果' }], details: { calls: ['get_window_state'] } };
+  };
+  const result = await s.run();
+  assert.equal(result.answer, '只核实已有资料');
+  assert.equal(result.turns, 8);
+  assert.deepEqual(executed, Array(6).fill(read));
+});
+
+test('单轮批量查找未命中时仍允许下一轮换方法继续', async () => {
+  const progress = new WebProgress();
+  const s = setup([script('批量确认'), ctx => {
+    assert.doesNotMatch(JSON.stringify(ctx.messages.filter(m => m.role === 'user')), /只整理现有证据/);
+    return script('换页读取');
+  }, assistant('新页面核实成功')]);
+  s.runtime.browser = { progress };
+  s.runtime.execute = async script => {
+    if (script === '批量确认') {
+      for (let i = 0; i < 12; i++) {
+        const find = { key: 'absent', matches: 0, scope: 'document' };
+        progress.observe({ facts: { document: 'previous', headings: [] }, find }, { find });
+      }
+    } else progress.observe({ facts: { document: 'next' } }, {});
+    s.runtime.observed = true;
+    return { content: [{ type: 'text', text: script }] };
+  };
+  assert.equal((await s.run()).answer, '新页面核实成功');
+  assert.equal(progress.stalls, 0);
 });
 
 test('只看过页面、明确承认未读到用户要求的源码时保留失败原因，普通说明不受影响', async () => {
@@ -113,12 +186,43 @@ test('摘要端点失败时保留本地证据，丢弃旧图片并保留成组�
   let submitted;
   const result = await compact(messages, {
     summarize: async data => { submitted = data; throw Error('不可用'); },
-    runtime: { plan: ['阶段'], reflection: '进度', store: {} }, budget: 10,
+    runtime: { plan: ['阶段'], reflection: '进度', store: {}, browser: {
+      choiceLog: [{ name: '早期选项', urlChanged: false, url: 'https://example.com/store?api_key=private' }],
+    } }, budget: 10,
   });
   assert.doesNotMatch(submitted, /图像数据|隐藏内容|占位代码/);
   assert.match(result[2].content[0].text, /记录3/);
+  assert.match(result[2].content[0].text, /早期选项/);
+  assert.doesNotMatch(submitted, /api_key=private/);
   assert.equal(result.filter(x => x.role === 'toolResult' && x.content.some(c => c.type === 'image')).length, 3);
   for (let i = 3; i < result.length; i += 2) assert.equal(result[i].content.at(-1).id, result[i + 1].toolCallId);
+});
+
+test('普通与极速压缩都不带入选项日志里的网址、令牌和旧引用', async () => {
+  const messages = [userMessage('选择规格')];
+  for (let i = 0; i < 5; i++) {
+    messages.push(assistant('检查状态'), { role: 'toolResult', content: [{ type: 'text',
+      text: 'https://public.example/?access_token=querySecret&count=1#id_token=fragmentSecret' }] });
+  }
+  for (const fast of [false, true]) {
+    let submitted;
+    const result = await compact(messages, {
+      force: true, summarize: async text => { submitted = text; return text; },
+      runtime: { fast, plan: [], reflection: '', store: { 'https://private.example/?access_token=storeSecret': 1, kept: 2 },
+        browser: { choiceLog: [
+        { name: '大容量', checked: true, urlChanged: true, ref: 'oldRef',
+          url: 'https://private.example/?access_token=accessSecret#id_token=idSecret' },
+      ] } },
+    });
+    assert.equal(!!submitted, !fast);
+    for (const text of [submitted, result[1].content[0].text].filter(Boolean)) {
+      assert.match(text, /大容量/);
+      assert.match(text, /"urlChanged":true/);
+      assert.match(text, /count=1/);
+      assert.match(text, /kept/);
+      assert.doesNotMatch(text, /private\.example|Secret|oldRef/);
+    }
+  }
 });
 
 test('中止信号能打断真实 QuickJS 脚本', async () => {

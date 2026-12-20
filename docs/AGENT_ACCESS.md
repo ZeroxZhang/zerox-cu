@@ -1,4 +1,4 @@
-# zerox-cu v1.5.1 Agent 接入 / Connect agents
+# zerox-cu v1.5.2 Agent 接入 / Connect agents
 
 [中文](#zh) · [English](#en) · [验收命令 / Tests](#tests) · [README](../README.md)
 
@@ -10,14 +10,15 @@
 
 ### 先接通 Codex
 
-1. 用[通用版安装包或源码](AGENT_INSTALL.md#zh)安装。打开显示 `1.5.1 (13)` 的那份 App，核对「环境检查」中的驱动和权限，在「设置 → 模型接入」选择模型，启用「允许本机 Agent 提交任务」。
-2. 在「设置 → 复制接入配置 → 免确认 → Codex · TOML」复制完整配置，90 秒内合并到本机个人 `~/.codex/config.toml`，保留 `env`，替换原 `zerox_cu` 条目，避免重复。按 [README](../README.md#agents-zh) 安装或更新 [Skill](https://learn.chatgpt.com/docs/build-skills)。如果需要逐次确认，可从「逐次确认」复制片段，或执行下方 [Codex MCP 命令](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)。将 `APP` 改为实际路径。脚本保留已有服务和 Skill，升级时检查原路径并保留本地修改。
+1. 用[通用版安装包或源码](AGENT_INSTALL.md#zh)安装。打开显示 `1.5.2 (18)` 的那份 App，核对「环境检查」中的驱动和权限，在「设置 → 模型接入」选择模型，启用「允许本机 Agent 提交任务」。
+2. 首次启用免确认时，在「设置 → 复制接入配置 → 免确认 → Codex · TOML」复制完整配置，90 秒内合并到本机个人 `~/.codex/config.toml`，保留 `env`，替换原 `zerox_cu` 条目，避免重复。按 [README](../README.md#agents-zh) 安装或更新 [Skill](https://learn.chatgpt.com/docs/build-skills)。如果需要逐次确认，可从「逐次确认」复制片段，或执行下方 [Codex MCP 命令](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)。将 `APP` 改为实际路径。脚本保留已有服务和 Skill，升级时检查原路径并保留本地修改。
 
 ```bash
-APP="$HOME/Applications/zerox-cu-1.5.1.app"
+APP="$HOME/Applications/zerox-cu-1.5.2.app"
 BIN="$APP/Contents/MacOS/zerox-cu"
 SKILL="$HOME/.agents/skills/zerox-cu"
-if [ -x "$BIN" ] && [ "$(plutil -extract CFBundleShortVersionString raw -o - "$APP/Contents/Info.plist")" = "1.5.1" ]; then
+if [ -x "$BIN" ] && [ "$(plutil -extract CFBundleShortVersionString raw -o - "$APP/Contents/Info.plist")" = "1.5.2" ] &&
+   [ "$(plutil -extract CFBundleVersion raw -o - "$APP/Contents/Info.plist")" = "18" ]; then
   if codex mcp list >/dev/null; then
     if ! codex mcp get zerox_cu >/dev/null 2>&1; then
       codex mcp add zerox_cu -- "$BIN" mcp
@@ -28,7 +29,7 @@ if [ -x "$BIN" ] && [ "$(plutil -extract CFBundleShortVersionString raw -o - "$A
     fi
   fi
 else
-  echo "Check APP path and version (1.5.1)" >&2
+  echo "Check APP path, version 1.5.2 and build 18" >&2
 fi
 ```
 
@@ -42,7 +43,7 @@ fi
 
 配对码通过本机 MCP 服务启动环境 `ZEROX_CU_PAIRING` 传入。App 只保存摘要，客户端自报名称不授予权限。任何持有配对码的本机进程都可以免确认提交任务，包括能修改数据的任务。只将免确认配置存入私有、本机且不同步的配置文件，限制为本人可读写。不要把它放进项目、聊天、工具参数或日志。若客户端无法传递 `env`，使用逐次确认配置。客户端自己的确认和 macOS 权限仍然有效。
 
-升级前用原连接取回需要的结果。旧版配置只更新命令路径仍会逐次确认。每个客户端单独配对，重载 MCP 服务后在新会话检查 `version` 和 `approvalMode`。重新复制同一客户端的免确认配置会立即替换旧码。在「设置 → 撤销免确认」选择客户端后，旧连接的新任务和尚未执行的排队任务恢复逐次确认。需要结束执行中的任务时单独停止。复制逐次确认配置本身不会撤销旧码。
+可以并排安装多个版本。启动新版或更改配对前，用原连接取回需要的结果，等旧任务结束，停用旧路径的 MCP 服务并退出其他 App 副本。运行中的旧版可能继续使用缓存的配对权限。升级时只更新 `zerox_cu` 的命令路径，保留已配对客户端私有的 `env`。尚未配对的客户端仍会逐次确认。重载 MCP 服务后在新会话检查 `version` 和 `approvalMode`。在当前 App 重新复制同一客户端的免确认配置会立即替换旧码。在「设置 → 撤销免确认」选择客户端后，旧连接的新任务和尚未执行的排队任务恢复逐次确认。需要结束执行中的任务时单独停止。复制逐次确认配置本身不会撤销旧码。如果多个副本同时修改配对后显示 `manual`，先退出其他副本，核对路径和 `env`，必要时在保留的副本中为该客户端重新配对。
 
 ### 接入其他 Agent
 
@@ -59,7 +60,7 @@ fi
 | [Grok Build Agents Window](https://docs.grok.com/build/agents-window/mcp) | 合并到个人 `~/.cursor/mcp.json` 或仅用于逐次确认的项目 `.cursor/mcp.json`。[终端版](https://docs.grok.com/build/features/mcp-servers) 使用 `grok mcp add zerox_cu -- "$BIN" mcp`。 |
 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/mcp/mcp-client/README.md) | 要免确认，保留 `config.env`，将 [YAML 补丁](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/mcp-memory.md#bring-another-mcp-server)合并到 `~/.dsh/profiles/<name>/cordis.patch.yml` 的顶层列表，`<name>` 是当前使用的 profile 名。如果该 profile 已加载 `~/.dsh/cordis.patch.yml` 的同名服务，直接更新原条目。使用自定义 `DSH_HOME` 时替换 `~/.dsh`。保留 `- insert:`，重启该 profile。需要逐次确认时，也可在桌面或 Web 客户端的 MCP 服务管理器里添加本地 stdio 服务，分别填写命令和参数。 |
 
-服务名是 `zerox_cu`，命令和参数分开填。不要把示例里的 `$BIN` 原样写进 JSON，也不要把个人绝对路径提交到共享仓库。迁移或更名后重新生成配置。复制好配置后关闭设置面板，否则任务会保持排队状态。远程容器必须能在这台 Mac 上启动 stdio 进程。App 没有开放网络监听端口。
+服务名是 `zerox_cu`，命令和参数分开填。不要把示例里的 `$BIN` 原样写进 JSON，也不要把个人绝对路径提交到共享仓库。迁移或更名后更新命令路径。复制好配置后关闭设置面板，否则任务会保持排队状态。远程容器必须能在这台 Mac 上启动 stdio 进程。App 没有开放网络监听端口。
 
 支持 Skill 的客户端可从设置中的「在访达中显示 Skill」找到 [zerox-cu](../skills/zerox-cu/SKILL.md)。其他客户端在 Agent 规则中加入以下约定。显式调用规则由客户端执行。
 
@@ -69,7 +70,7 @@ fi
 
 `zerox_cu_status` 首次调用时可启动指定 App。`checking` 时稍后再查。`needs_input` 时处理锁屏、权限或模型配置。`ready` 返回 `configuredModel` 和 10 分钟内有效的 `requestId`。检查不会发起模型请求。只有 App 管理凭据、服务地址和推理设置。普通 `web`、`desktop`、`doctor` 命令使用 CLI 配置，无法代替这条委派链路。
 
-下方是 `zerox_cu_run` 的示例参数。将占位符替换为上一步的真实 ID。`context` 只传相关事实，最多 12,000 字节。不要传配对码、密码、API Key、Cookie、完整会话或系统提示。输入、必要的界面内容和图像可能发给所选模型服务并产生费用。主 Agent 也可能保留工具调用内容。
+下方是 `zerox_cu_run` 的示例参数。将占位符替换为上一步的真实 ID。`context` 只传相关事实，最多 12,000 字节。不要传配对码、密码、API Key、Cookie、带有访问凭据的网址、完整会话或系统提示。输入、必要的界面内容和图像可能发给所选模型服务并产生费用。主 Agent 也可能保留工具调用内容。
 
 ```json
 {
@@ -95,15 +96,23 @@ fi
 | `zerox_cu_continue` | 仅在 `canContinue` 为真时，用原 `taskId`、新 `requestId` 和新 `task` 继续。保留会话、目标、权限和模型。按顶层键补充或更新背景，累加限制，重新提供本轮验收条件。 |
 | `zerox_cu_cancel` | 传 `taskId` 请求停止并查询终态。取消一次 MCP 调用只停止等待，不会停止已提交的任务。也可在 App 中停止。若结果为 `uncertain`，先核对界面，禁止重复写入。 |
 
+从 v1.5.2 开始，任务执行后可以在 `zerox_cu_get_task` 返回的 `progress` 中读取 `elapsedMs`（本轮执行毫秒数）、`steps`（脚本步数）和 `calls`（底层调用次数）。计时包括模型等待和界面回读，排队或等待用户确认的时间不计入。进入终态后用时固定，追问单独计算。等待执行时或使用旧版时，缺少用时字段表示暂时没有数据。
+
 每次返回都包含结构化数据和等价的 JSON 文本。如果有 `warnings`，按提示核对驱动清理状态，无需重新提交已完成的操作。`modelUsed` 来自实际发出的模型请求校验，`thinking` 表示 App 选择的推理档位，服务端可能自行映射。无法借此证明第三方服务内部的实际模型版本。只有 `completed` 且 `verification.verified` 为真才按已完成处理。检查 `result` 和 `verification.evidence` 是否满足验收条件。界面回读能证明执行器读到了有效界面，摘要和业务判断仍由模型生成。`partial` 需说明缺口，`needs_input` 需补信息，`failed` 和 `cancelled` 不代表已回滚。
 
 结果只在本次 App 运行期间保留，取回时需要相同的客户端名、原配对信息和随机任务 ID。换码后，新连接不能读取旧任务。不要分享任务 ID。最多保留最近 20 条终态记录，清空记录、移除对应任务、退出或超出历史上限都会使结果失效。需要长期保存的结果由主 Agent 在获准的工作区保存。若原任务已不可查询，先人工核对现状。停用时在设置关闭「允许本机 Agent 提交任务」，需要移除 Codex 服务时运行 `codex mcp remove zerox_cu`。
 
 <a name="web-zh"></a>
 
-### 网页等待、改址和中断
+### 网页选配、查找和中断
 
-系统浏览器暂时只有空白页或读不到内容时，zerox-cu 会在原窗口等候并重读，一次等待约 20 秒。新建的任务窗口里，如果选项切换后地址发生变化，应用会核对窗口、标签、来源和页面内容。能确认仍是同一任务页面时，重新获取控件和截图再继续。用户选定的已有标签页仍按原目标核对。不要在执行时切换或操作目标页。
+委派选配任务时，给出起始网址、选择条件、要核对的结果和停止位置。举例来说，用户只授权查看选配价格时，可以允许点击，在 `constraints` 中写明不加入购物袋、不登录、不结算，要求返回回读到的选中项和一次性总价。主 Agent 无需传递点击脚本或逐步调用 MCP。
+
+当网页提供可核实的单选框或复选框时，执行记录会显示选项统计和操作后的回读。通过控件引用操作时，已选中的单选项会跳过。同一项点击后仍明确未选中且网页未变时，不会反复点击。选项身份不明确时不猜测目标。连续查空、反复读到相同内容或来回滚动时，执行器会提示换方法。持续没有新证据时会限制后续操作。收到 `partial` 时报告已核实部分和缺口，查无匹配或内容截断都不能证明选项不存在。
+
+比较两次任务时，取各自终态的 `progress.elapsedMs`、`progress.steps` 和 `progress.calls`，并列出各自的 `status`。一步脚本可以执行多次读取和操作。另记主 Agent 从提交到收到终态的耗时，它还包含排队、确认和轮询延迟。比较时保持相同的起点、模型、档位和验收条件，追问另计。
+
+系统浏览器暂时只有空白页或读不到内容时，zerox-cu 会在原窗口等候并重读，通常最多等待约 20 秒。新建的 Chrome 窗口只有一个选中的标签，且地址栏的站点和路径与起点相符，但浏览器仍未提供网页区域时，等待上限延长到约 60 秒。地址栏只用于判断是否继续等候。延长等待后，直到首次回读完成，单个目标标签和实际网页的完整网址都必须与起点相符。新建的任务窗口里，如果选项切换后地址发生变化，应用会核对窗口、标签、来源和页面内容。能确认仍是同一任务页面时，重新获取控件和截图再继续。如果页面标题、所属分组或地址变化后不能再确认原目标，应用会停止回读。用户选定的已有标签页仍按原目标核对。不要在执行时切换或操作目标页。
 
 | 返回的 `code` | 主 Agent 应该怎么处理 |
 | --- | --- |
@@ -123,7 +132,7 @@ Run the agent client and zerox-cu on the same Mac. The calling agent keeps its o
 
 ### Connect Codex first
 
-[Install v1.5.1 (build 13)](AGENT_INSTALL.md#en), enable “允许本机 Agent 提交任务” in Settings and follow [the README steps](../README.md#agents-en) for automatic approval or the [commands above](#zh) for a new manual connection. Set `APP` to that exact bundle, check CuaDriver permissions in Environment Check and select a model in Settings. Check for an existing entry with `codex mcp get zerox_cu >/dev/null 2>&1` before adding one. Preserve other settings and any changes to existing skills. See [Codex MCP](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) and [skills](https://learn.chatgpt.com/docs/build-skills).
+[Install v1.5.2 (build 18)](AGENT_INSTALL.md#en), enable “允许本机 Agent 提交任务” in Settings and follow [the README steps](../README.md#agents-en) for automatic approval or the [commands above](#zh) for a new manual connection. Set `APP` to that exact bundle, check CuaDriver permissions in Environment Check and select a model in Settings. Check for an existing entry with `codex mcp get zerox_cu >/dev/null 2>&1` before adding one. Preserve other settings and any changes to existing skills. See [Codex MCP](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) and [skills](https://learn.chatgpt.com/docs/build-skills).
 
 Open a fresh conversation or restart the client. Try “$zerox-cu check the connection and report the app version, model, permissions and approvalMode without submitting a task.” Then try “$zerox-cu open https://example.com/ in an isolated window, read the main heading, and return it with evidence and my reference QA-17 from context.” QA-17 is sample input. The heading must come from the page. `approvalMode: automatic` lets paired tasks and follow-ups run directly. `manual` requires review each time. On `needs_approval`, check the `code`. For `review_task`, review the request in the app and allow or reject it. For `select_tabs`, pick the existing tabs. Supply a URL to skip tab selection.
 
@@ -133,7 +142,7 @@ Copy 免确认 → Codex · TOML under Settings → 复制接入配置. Within 9
 
 The local MCP process receives `ZEROX_CU_PAIRING` through `env`. The app stores its digest. A self-reported client name grants no privileges. Any local process holding the code can submit tasks without review, including tasks that can change data. Keep automatic settings in a private, local, unsynced file accessible only to your user. Keep them out of project files, chat, tool arguments and logs. If the client cannot pass `env`, use manual approval. Host approvals and macOS permissions still apply.
 
-Retrieve outstanding results over the original connection before upgrading. Updating an old path alone retains manual approval. Pair each client separately, reload MCP and check `version` and `approvalMode` in a new chat. Copying a new automatic snippet for the same client immediately replaces the old code. In Settings → 撤销免确认, select the client to restore review of new and queued tasks from the old connection. Stop any running task separately. Copying manual settings alone does not revoke a code.
+Versions can be installed side by side. Before starting the new version or changing pairings, retrieve outstanding results over the original connection, let old jobs finish, disable the MCP server at the old path and quit other app copies. An older running version may still use its cached approval settings. Update the `zerox_cu` command path and preserve each paired client’s private `env`. Unpaired clients keep manual approval. Reload MCP and check `version` and `approvalMode` in a new chat. Copying a new automatic snippet for the same client immediately replaces the old code in the current app. In Settings → 撤销免确认, select the client to restore review of new and queued tasks from the old connection. Stop any running task separately. Copying manual settings alone does not revoke a code. If concurrent changes across copies leave a client in `manual` mode, quit the other copies, check the path and `env`, and pair that client again in the remaining app if needed.
 
 ### Connect other clients
 
@@ -153,18 +162,24 @@ Use the server name `zerox_cu`, the absolute executable path in `BIN`, and one a
 ### Task lifecycle
 
 1. `zerox_cu_status` can start the selected app. Wait through `checking`, resolve lock, permission or configuration issues on `needs_input`, and obtain `configuredModel` and a ten-minute `requestId` on `ready`. It makes no model request. The standalone web, desktop and doctor CLI commands have separate model settings.
-2. See the JSON example above for `zerox_cu_run`. Replace the placeholder with that ID. Include only relevant facts in `context` (12,000 bytes maximum). Omit pairing codes, passwords, tokens, cookies, full transcripts and system prompts. Task data, relevant UI content and images may be sent to the selected provider and incur charges. The calling client may also log tool inputs and results.
+2. See the JSON example above for `zerox_cu_run`. Replace the placeholder with that ID. Include only relevant facts in `context` (12,000 bytes maximum). Omit pairing codes, passwords, tokens, cookies, URLs containing credentials, full transcripts and system prompts. Task data, relevant UI content and images may be sent to the selected provider and incur charges. The calling client may also log tool inputs and results.
 3. Web tasks accept an explicit HTTP(S) URL or let you pick existing tabs in the app. An isolated window requires a URL. Desktop tasks omit `browser` and `url`. Pass an optional `target` containing integer `pid` and `window_id` to restrict access to one existing window. Without it, multiple apps may be accessible. Read-only is the default. Launching a desktop app, typing or clicking requires explicit authorization and `readOnly: false`. Text constraints guide the model. The executor enforces read-only and window restrictions. Actions within a task run without individual prompts.
 4. The returned `taskId` equals `requestId`. Identical resubmissions with the same ID are deduplicated. Conflicting parameters are rejected. Jobs are serialized with up to eight awaiting execution. Waiting jobs expire after ten minutes. Use `zerox_cu_get_task` with the original ID after disconnection. Poll `queued`, `needs_approval`, `running` or `stopping` with `waitSeconds` between 0 and 20, typically 15.
-5. Responses include structured data and equivalent JSON text. Inspect any `warnings` about driver cleanup without replaying completed actions. `modelUsed` reflects the checked outbound request. The provider may map the model or reasoning setting internally. For success require `completed`, `verification.verified`, and evidence that satisfies the user’s criteria. UI readback confirms an observation, while the model interprets the outcome. Report gaps for `partial`, obtain missing input for `needs_input`, and inspect the UI before retrying any `uncertain` write. Cancelling an MCP call only ends the wait. To stop a submitted job, use `zerox_cu_cancel` or stop the task in the app and recheck status. Cancellation or failure cannot undo earlier actions.
+5. From v1.5.2, once execution starts, `zerox_cu_get_task` returns `progress.elapsedMs` (execution time in milliseconds), `progress.steps` (scripts) and `progress.calls` (driver calls). Timing includes model requests and UI reads, excludes time queued or waiting for approval, and freezes at the terminal state. A follow-up starts a new timer. A missing duration, as on earlier builds or before execution, means unavailable. Responses include structured data and equivalent JSON text. Inspect any `warnings` about driver cleanup without replaying completed actions. `modelUsed` reflects the checked outbound request. The provider may map the model or reasoning setting internally. For success require `completed`, `verification.verified`, and evidence that satisfies the user’s criteria. UI readback confirms an observation, while the model interprets the outcome. Report gaps for `partial`, obtain missing input for `needs_input`, and inspect the UI before retrying any `uncertain` write. Cancelling an MCP call only ends the wait. To stop a submitted job, use `zerox_cu_cancel` or stop the task in the app and recheck status. Cancellation or failure cannot undo earlier actions.
 6. Retrieve `result.json` or `verification.json` in memory with `zerox_cu_get_artifact` using `taskId` and `artifactId`. File paths are rejected. If `canContinue`, use `zerox_cu_continue` with the prior `taskId`, a fresh `requestId`, a new task and new acceptance criteria. The session, target, permissions and model stay fixed. Context merges by top-level keys and constraints accumulate.
 7. Keep task IDs private. Results are scoped by the original client name, pairing information and random ID for this app session, with up to 20 recent terminal records. A new pairing code cannot retrieve old tasks. Removing records, clearing history, eviction or quitting expires them. Save needed data in an authorized workspace. Disable access in Settings or remove the Codex registration with `codex mcp remove zerox_cu`.
 
 <a name="web-en"></a>
 
-### Loading, URL changes and interruptions
+### Web selections, searches and interruptions
 
-When the system browser is blank or content is temporarily unavailable, zerox-cu waits and reads the original window again for about 20 seconds per attempt. If selecting an option changes the URL in a new task window, the app checks the window, tab, origin and page content. When it can verify continuity, it refreshes controls and screenshots before proceeding. Previously open tabs you selected remain bound to their targets. Avoid switching or interacting with the target during execution.
+For a configuration task, provide the starting URL, selection criteria, expected evidence and stopping point. For example, if the user authorizes checking a configured price, allow clicks, forbid adding to the bag, signing in or checking out in `constraints`, and request the observed selections and one-time total. The caller can delegate this as one task without sending click scripts.
+
+When radio buttons and checkboxes expose their state, the activity log shows selection counts and observed outcomes. When using control references, the executor skips selected radio buttons and avoids repeating an unsuccessful radio click while the page remains unchanged. Ambiguous controls are left untouched. Repeated empty searches, equivalent results or back-and-forth scrolling prompt a change of approach. Further actions are restricted if progress stalls. For `partial`, report verified facts and gaps. A missing match or truncated result cannot prove an option is absent.
+
+To compare runs, record each terminal `status`, `progress.elapsedMs`, `progress.steps` and `progress.calls`. One script can make several reads and actions. Measure submission to terminal response separately, including queueing, approval and polling delays. Use the same starting page, model, reasoning level and success criteria. Count follow-ups separately.
+
+When the system browser is blank or content is temporarily unavailable, zerox-cu waits and reads the original window again for up to about 20 seconds. A new Chrome window can wait up to about 60 seconds if its only tab is selected, its address bar matches the starting site and path, and Chrome has yet to expose a web area. The address bar only determines whether to wait longer. Once the wait is extended, the single selected tab and the page’s full starting URL must match through the final read. If selecting an option changes the URL in a new task window, the app checks the window, tab, origin and page content. When it can verify continuity, it refreshes controls and screenshots before proceeding. If a changed title, option group or URL prevents verification of the original target, the app stops reading. Previously open tabs you selected remain bound to their targets. Avoid switching or interacting with the target during execution.
 
 | Returned `code` | What the agent should check |
 | --- | --- |
@@ -191,9 +206,9 @@ node macos/tests/mcp.mjs "$APP" --status
 node macos/tests/codex.mjs "$APP"
 ```
 
-已完成 Codex 注册和 Skill 安装后，再运行 `node macos/tests/codex.mjs "$APP" --registered`，用实际配置和新会话核对安装。默认测试仅在临时目录配置服务。 验证免确认时追加 `--automatic`，要求 `approvalMode: automatic`。下方 Chrome 测试需要 `/Applications/Google Chrome.app` 和已获辅助功能权限的 CuaDriver，使用独立临时配置和本机测试页，验证慢加载与多次改址期间只打开和点击一次，不调用模型。
+已完成 Codex 注册和 Skill 安装后，再运行 `node macos/tests/codex.mjs "$APP" --registered`，用实际配置和新会话核对安装。默认测试仅在临时目录配置服务。验证免确认时追加 `--automatic`，要求 `approvalMode: automatic`。下方 Chrome 测试需要 `/Applications/Google Chrome.app` 和已获辅助功能权限的 CuaDriver，使用独立临时配置和本机测试页，验证慢加载和动态改址时只打开一次、点击导航按钮一次，再检查屏外选项只点击一次、延迟更新的总价和关联控件能够回读、重复选择不会重复点击。测试不调用模型。
 
-After registering the server and installing the skill, use `node macos/tests/codex.mjs "$APP" --registered` to check discovery in a fresh session with your actual configuration. The default test registers a temporary server. Add `--automatic` to require `approvalMode: automatic`. The Chrome test below needs `/Applications/Google Chrome.app` and CuaDriver with Accessibility permission. It uses a temporary profile and loopback page to check one open and one click across a slow load and multiple URL changes. It makes no model calls.
+After registering the server and installing the skill, use `node macos/tests/codex.mjs "$APP" --registered` to check discovery in a fresh session with your actual configuration. The default test registers a temporary server. Add `--automatic` to require `approvalMode: automatic`. The Chrome test below needs `/Applications/Google Chrome.app` and CuaDriver with Accessibility permission. It uses a temporary profile and loopback page to check one open and one navigation click across a slow load and multiple URL changes. It then checks a single offscreen radio click, the delayed price and dependent control, and suppression of a duplicate click. It makes no model calls.
 
 客户端检查用通用 MCP 客户端启动 TRAE、Antigravity 和 Grok Build 的 JSON 配置，并读取状态。加上 `--agy` 时还会用本机 Antigravity CLI 读取临时配置，`--dsh` 使用 npm 全局安装的 `@deepseek-ai/dsh` 插件验证结果。这些检查不代表五款产品均已完成界面实测。`driver-session.mjs` 另测私有进程退出时是否会错误启动新实例。
 

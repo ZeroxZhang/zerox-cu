@@ -85,17 +85,20 @@ func checkAgentFlow() throws {
     inbox.approve(job)
     let run = starts[0]
     precondition(starts.count == 1 && run.agentClient == "codex" && run.profile == model)
-    precondition(call(.get, ["taskId": id])["status"] as? String == "running")
+    let running = call(.get, ["taskId": id])
+    precondition(running["status"] as? String == "running")
+    precondition((running["progress"] as? AgentObject)?["elapsedMs"] is Int)
     let receipt = ["provider": "openrouter", "model": "vendor/vision", "thinking": app.reasoning.rawValue]
     let body = #"{"status":"completed","summary":"已核实","result":{"receipt":42},"evidence":["测试界面显示 42"]}"#
     run.receive(Event(type: "checkpoint", modelUsed: receipt))
     run.receive(Event(type: "checkpoint", cleanupWarning: true))
     run.receive(Event(type: "result", count: 1, answer: "已核实", modelUsed: receipt, reportJSON: body, reads: 1, actions: 0))
-    run.complete(0)
+    run.complete(0, at: run.started + .milliseconds(40520))
     app.active = nil
     inbox.finished(run)
     locked = true
     let result = call(.get, ["taskId": id])
+    precondition((result["progress"] as? AgentObject)?["elapsedMs"] as? Int == 40520)
     precondition(call(.run, task)["status"] as? String == "completed")
     locked = false
     precondition(result["status"] as? String == "completed" && result["canContinue"] as? Bool == true)
@@ -117,6 +120,7 @@ func checkAgentFlow() throws {
     precondition(merged == ["marker": "QA-中文", "currency": "USD"])
     inbox.approve(inbox.review!)
     let follow = starts[1]
+    precondition(follow.past.first?.elapsedMs == 40520 && follow.elapsedMs(at: follow.started) == 0)
     precondition(follow.past.first?.response == "已核实" && follow.thread == run.thread)
     follow.receive(Event(type: "checkpoint", pending: true))
     follow.complete(1)
@@ -223,13 +227,41 @@ func checkAgentFlow() throws {
     app.panel = .preferences
     let waiting = connected(.status)["requestId"] as! String
     precondition(connected(.run, ["requestId": waiting, "mode": "desktop", "task": "读取窗口"])["status"] as? String == "queued")
-    app.agentPairings.removeAll()
+    let secondApp = Workspace(model: model, agentDefaults: settings)
+    let stalePairings = secondApp.agentPairings
+    secondApp.agentPairings["DeepSeek Harness"] = AgentCaller(dsh, pairing: other).fingerprint
+    precondition(connected(.status)["approvalMode"] as? String == "manual")
+    precondition(connected(.status, key: other)["approvalMode"] as? String == "manual")
+    let rotated = secondApp.agentPairings
+    // 模拟另一进程先读旧表、在轮换后才完成一次无关写入。旧实例和新启动的实例都要拒绝旧码。
+    settings.set(stalePairings, forKey: "agentPairings")
+    precondition(connected(.status)["approvalMode"] as? String == "manual")
+    precondition(Workspace(model: model, agentDefaults: settings).pairedName(paired) == nil)
+    settings.set(rotated, forKey: "agentPairings")
+    secondApp.agentPairings.removeAll()
+    settings.set(rotated, forKey: "agentPairings")
+    let rotatedCaller = AgentCaller(dsh, pairing: other)
+    precondition(Workspace(model: model, agentDefaults: settings).pairedName(rotatedCaller) == nil)
+    settings.set(stalePairings, forKey: "agentPairings")
+    app.agentPairings["Another client"] = AgentCaller("test", pairing: AgentCaller.newPairing()).fingerprint
+    precondition(Workspace(model: model, agentDefaults: settings).pairedName(paired) == nil)
+    precondition(connected(.status)["approvalMode"] as? String == "manual")
     app.panel = nil
     inbox.pump()
     precondition(inbox.review?.id == waiting && inbox.review?.readOnly == true && app.panel == .agentReview(waiting))
     app.agentEnabled = false
     precondition(app.panel == nil && connected(.status)["code"] as? String == "disabled")
     precondition(starts.count == count + 2)
+    // 首次升级时还没有逐客户端记录，已有配对继续可用。撤销后即便旧表再次出现也不再生效。
+    let legacySuite = "zerox-cu-upgrade-test." + UUID().uuidString
+    let legacy = UserDefaults(suiteName: legacySuite)!
+    defer { legacy.removePersistentDomain(forName: legacySuite) }
+    legacy.set(["Codex": paired.fingerprint!], forKey: "agentPairings")
+    let upgraded = Workspace(model: model, agentDefaults: legacy)
+    precondition(upgraded.pairedName(paired) == "Codex")
+    upgraded.agentPairings.removeAll()
+    legacy.set(["Codex": paired.fingerprint!], forKey: "agentPairings")
+    precondition(Workspace(model: model, agentDefaults: legacy).pairedName(paired) == nil)
     let invalid = UserDefaults(suiteName: "zerox-cu-test." + UUID().uuidString)!
     invalid.set(Data("{}".utf8), forKey: "modelSettings")
     precondition(ModelSettings.invalidSavedProfile(invalid))

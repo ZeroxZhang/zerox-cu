@@ -55,7 +55,10 @@ export function instructions(runtime) {
     runtime.webWindow?.picks ? '比较或汇总所选标签时逐个回读，只根据实际核对的页面作答。web.go 只允许当前页面已有链接。页面不匹配、已关闭或切换失败时立即停止并请用户重新选择。' : runtime.browser?.url ?
       '首段脚本必须 return await web.open()，已绑定起始网址或上次任务页。不要替换起点，追问先核对原页面。' :
       '用户未指定起始网址。首段脚本直接选择入口。明确知道目标网站时用 return await web.open("https://www.apple.com.cn/")，示例域名应换成目标官网，只传 HTTPS 首页。需要公开检索或不确定官网时用 return await web.open({search:"简短公开关键词"}) 在 Bing 搜索，核实结果与任务相关后再打开原始来源。无结果或不相关时换关键词，不能把搜索摘要当成核验结果。不要发送完整任务、隐私、内网信息、凭据或历史内容。私人页面没有可靠入口时以 BLOCKED 开头请用户指定起始网址。禁止猜测私有地址。',
-    '禁止切换到任务外的窗口或另开浏览器。web.open 返回页面与截图，重复调用只回读。之后用 await web.read({shot:true}) 返回 {title,url,actions,text,continuation?,image?}，shot 默认 false。需要匹配价格或名称时用 web.read({query:"RMB|起售价|产品名"}) 对整页控件和文字筛选，多个关键词用 | 分隔。要继续读取被截断的页面可传 continuation。',
+    '禁止切换到任务外的窗口或另开浏览器。web.open 返回页面与截图，重复调用只回读。web.read() 返回 {title,url,choices?,actions,text,continuation?}，需要截图加 shot:true。先看已有的整页文字与控件，包含屏幕外的内容。只在缺少证据时用 web.read({query:"名称|关键词"}) 一次筛选多个词，空格和大小写不敏感。find.partial 或 continuation 表示范围有限。重复查找无新信息时换依据，滚动不会增加已读取的静态网页文字。仅定位画面或加载新内容时滚动。',
+    'choices 是按附近标题 heading 归纳的单选或复选控件。checked 为 true 才表示已选，false 表示未选，null 未知，disabled 表示暂不可选。initialChoices 是首次观察的计数，selected 为 0 表示未见选中项。起价、已含、第一项或后来点过的选项都不能当作默认选中。不为确定初始状态额外点击。',
+    runtime.delegation?.readOnly ? '' :
+      '单选选配每步直接 return await web.choose("最新ref")。用上一轮 choices 中目标项的 ref，选项即使 offscreen 也能直接选。自动等待页面稳定，返回刚读到的新 choices、正文 text 和 url，无需在前后插入 read、查找或滚动。每组直接选择目标项，除非用户明确要求比较或逐一选择其他档位。不额外点一次基础款。核对 lastChoice.checked 和正文后继续，sent 只表示已发送。recentClicks 按序记录最近 8 次选项点击、各自回读的 checked 和 urlChanged。按原文核对数字，不漏记、不重做。证据齐全就回答，不单独写整理脚本。',
     'actions 中如 "p3:2 link 名称" 可 await web.click("p3:2")，然后 return await web.read({shot:true})。ref 只在本页最新快照上有效。可用 await web.click({x,y}) 按最近截图内实际像素点击，图片仅包含网页内容，已换算窗口偏移和 Retina。',
     '网页支持右键。需要上下文菜单时用 return await web.rightClick(ref) 或 web.rightClick({x,y})，自动回读。按最新截图在网页空白处右键可查看浏览器菜单。结果中的 contextMenu.items 是可操作的 {name,ref}，kind 为 page 表示网页菜单，browser 表示浏览器菜单。只选择符合用户目标的最新选项，用 await web.click(ref) 后 return await web.read({shot:true})。浏览器菜单支持 await web.dismissMenu()。菜单可能没有出现在网页截图内，先看 contextMenu 和 notice。未识别时先回读，切勿盲目重复右键。',
     '用户明确要求打开开发者工具时，在浏览器菜单中选择“检查”并核实 inspectorOpen。此标志只说明面板打开，不代表已读取源码或控制台。未看到用户要求的内容时，以 BLOCKED 开头说明具体缺口和进度，不用渲染后的网页推断源码。',

@@ -94,7 +94,8 @@ final class AgentJob {
             obj["message"] = selectingTabs ? "请在 zerox-cu 中选择要使用的已打开标签页。" : "请在 zerox-cu App 中查看并确认这项任务。"
         }
         guard let run else { return obj }
-        obj["progress"] = ["steps": run.steps, "calls": run.totalCalls, "phase": run.state.live ? run.phase : run.outcomeLabel]
+        obj["progress"] = ["steps": run.steps, "calls": run.totalCalls, "elapsedMs": run.elapsedMs(),
+                           "phase": run.state.live ? run.phase : run.outcomeLabel]
         if var model = run.modelUsed {
             model["source"] = "zerox-cu-app"
             obj["modelUsed"] = model
@@ -273,7 +274,7 @@ final class AgentInbox {
             guard let parent = jobs[id]?.run, let answer = parent.answer, parent.state == .success else {
                 return finishWaiting(job, "failed", "原任务已不可用，未继续。")
             }
-            run.past = Array((parent.past + [Exchange(id: parent.id, request: parent.draft.trimmed, response: answer)]).suffix(8))
+            run.past = Array((parent.past + [parent.exchange(answer)]).suffix(8))
             run.lease = parent.lease
             run.browserPID = parent.browserPID
         }

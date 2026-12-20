@@ -32,6 +32,18 @@ export async function defaultBrowser(url, signal) {
   }
 }
 
+// 仅在任务窗口持续缺少 AXWebArea 时尝试。没有现有授权或辅助程序不可用时，仍由驱动核验网页。
+export async function primeChrome(pid, signal) {
+  try {
+    const stop = AbortSignal.timeout(1800);
+    await support(['chrome-role', String(pid)], signal ? AbortSignal.any([signal, stop]) : stop);
+    return true;
+  } catch {
+    signal?.throwIfAborted();
+    return false;
+  }
+}
+
 export function pageRect(state, page) {
   const win = state.window_bounds;
   const area = page.frame;

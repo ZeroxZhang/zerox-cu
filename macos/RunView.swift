@@ -62,10 +62,12 @@ struct RunView: View {
                     .background(Color.brand.opacity(0.08), in: Capsule())
             }
             Spacer()
-            TimelineView(.periodic(from: run.started, by: 1)) { context in
-                let seconds = max(0, Int(run.previousDuration + (run.finished ?? context.date).timeIntervalSince(run.started)))
-                Text(String(format: "%02d:%02d", seconds / 60, seconds % 60))
-                    .font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
+            if run.state.live {
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    timing(run.elapsedMs())
+                }
+            } else {
+                timing(run.elapsedMs())
             }
             if run.state.live {
                 Button { app.stop() } label: {
@@ -96,7 +98,10 @@ struct RunView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     ForEach(run.past) { pair in
                         question(pair.request)
-                        assistant
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            assistant
+                            timing(pair.elapsedMs, steps: pair.steps)
+                        }
                         Text(markdown(pair.response)).font(.system(size: 15)).lineSpacing(5).textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                         Divider()
@@ -287,12 +292,20 @@ struct RunView: View {
         }
     }
 
+    private func timing(_ elapsedMs: Int, steps: Int = 0) -> some View {
+        HStack(spacing: 10) {
+            if steps > 0 { Text("\(steps) 步") }
+            Label("总用时 \(taskTime(elapsedMs))", systemImage: "timer")
+        }
+        .font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+        .fixedSize().help("本轮任务的执行时间，包括继续执行的时间，不含排队和中断等待。")
+    }
+
     private var answer: some View {
         VStack(alignment: .leading, spacing: 13) {
             HStack(spacing: 8) {
                 StepIcon(state: run.state).font(.system(size: 17))
                 Text(run.outcomeLabel).font(.system(size: 15, weight: .semibold))
-                if run.steps > 0 { Text("·  \(run.steps) 步").foregroundStyle(.secondary) }
                 Spacer()
                 if let answer = run.answer {
                     Button {
@@ -306,6 +319,7 @@ struct RunView: View {
                     }.buttonStyle(SoftButton()).foregroundStyle(Color.brand)
                 }
             }
+            timing(run.elapsedMs(), steps: run.steps)
             if let result = run.answer {
                 Text(markdown(result)).font(.system(size: 15)).lineSpacing(5).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             } else if run.state == .stopped {

@@ -142,6 +142,14 @@ struct Exchange: Identifiable {
     let id: UUID
     let request: String
     let response: String
+    let steps: Int
+    let elapsedMs: Int
+}
+
+func taskTime(_ elapsedMs: Int) -> String {
+    let seconds = elapsedMs / 1000
+    if seconds < 3600 { return String(format: "%02d:%02d", seconds / 60, seconds % 60) }
+    return String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
 }
 
 struct PreviewFrame: Identifiable {
@@ -184,8 +192,8 @@ final class Run: ObservableObject, Identifiable {
     @Published var browserPID: Int?
     @Published var reply = ""
     @Published var frames = [PreviewFrame]()
-    let started = Date()
-    var finished: Date?
+    let started = ContinuousClock.now
+    private var finished: ContinuousClock.Instant?
     @Published var state: Outcome = .running
     @Published var phase = "正在准备任务"
     @Published var history = [Record]()
@@ -202,13 +210,27 @@ final class Run: ObservableObject, Identifiable {
     private var previousCalls = 0
     private var previousImages = 0
     private(set) var previousSteps = 0
-    private(set) var previousDuration: TimeInterval = 0
+    private var previousDuration = Duration.zero
     @Published private(set) var pending = false
     @Published private var changedPage = false
 
     init(_ draft: Draft, profile: ModelSettings = ModelSettings()) {
         self.draft = draft
         self.profile = profile
+    }
+
+    // 每轮从开始执行计时。中断后继续只累计运行时间，独立追问另起一轮。
+    private func elapsed(at now: ContinuousClock.Instant) -> Duration {
+        previousDuration + max(.zero, started.duration(to: finished ?? now))
+    }
+
+    func elapsedMs(at now: ContinuousClock.Instant = .now) -> Int {
+        let parts = elapsed(at: now).components
+        return Int(parts.seconds * 1000 + parts.attoseconds / 1_000_000_000_000_000)
+    }
+
+    func exchange(_ answer: String) -> Exchange {
+        Exchange(id: id, request: draft.trimmed, response: answer, steps: steps, elapsedMs: elapsedMs())
     }
 
     var requestBody: [String: Any] {
@@ -269,7 +291,7 @@ final class Run: ObservableObject, Identifiable {
         run.browserPID = browserPID
         run.plan = plan
         run.frames = frames
-        run.previousDuration = previousDuration + max(0, (finished ?? Date()).timeIntervalSince(started))
+        run.previousDuration = elapsed(at: .now)
         run.steps = steps
         run.previousSteps = steps
         run.totalCalls = totalCalls
@@ -369,8 +391,9 @@ final class Run: ObservableObject, Identifiable {
         }
     }
 
-    func complete(_ code: Int32) {
-        finished = Date()
+    func complete(_ code: Int32, at end: ContinuousClock.Instant = .now) {
+        guard finished == nil else { return }
+        finished = end
         if !pendingActions.isEmpty {
             history.append(Record(number: steps, text: actionSummary(pendingActions), details: "这一步中途停止，请检查实际界面。", failed: true))
             pendingActions.removeAll()
@@ -402,13 +425,40 @@ final class Workspace: ObservableObject {
     @Published var agentIssue: String?
     @Published var agentQueueCount = 0
     private let agentDefaults: UserDefaults
+    private let savedAgentSettings: () -> [String: Any]
+
+    // 旧版只有整张配对表。新版另存每个客户端当前有效的摘要，空串表示已撤销。
+    // 即使另一个实例稍后写回旧表，也不能用它恢复已撤销或已轮换的码。
+    private static func pairingKey(_ name: String) -> String { "agentPairing." + name }
+
+    private static func validPairings(_ settings: [String: Any]) -> [String: String] {
+        let pairs = settings["agentPairings"] as? [String: String] ?? [:]
+        return pairs.filter { name, digest in
+            guard let expected = settings[pairingKey(name)] else { return true }
+            return !digest.isEmpty && expected as? String == digest
+        }
+    }
+
     @Published var agentPairings: [String: String] {
-        didSet { agentDefaults.set(agentPairings, forKey: "agentPairings") }
+        didSet {
+            let changed = Set(oldValue.keys).union(agentPairings.keys).filter { oldValue[$0] != agentPairings[$0] }
+            guard !changed.isEmpty else { return }
+            for name in changed {
+                agentDefaults.set(agentPairings[name] ?? "", forKey: Self.pairingKey(name))
+            }
+            var saved = Self.validPairings(savedAgentSettings())
+            for name in changed { saved[name] = agentPairings[name] }
+            agentDefaults.set(saved, forKey: "agentPairings")
+        }
     }
 
     func pairedName(_ caller: AgentCaller) -> String? {
-        guard let fingerprint = caller.fingerprint else { return nil }
-        return agentPairings.first { $0.value == fingerprint }?.key
+        guard let fingerprint = caller.fingerprint,
+              let name = agentPairings.first(where: { $0.value == fingerprint })?.key else { return nil }
+        // 仅在本实例和持久设置都认可该配对时免确认。外部撤销、轮换或无法读取时回到逐次确认。
+        let saved = savedAgentSettings()
+        guard saved["agentEnabled"] as? Bool != false, Self.validPairings(saved)[name] == fingerprint else { return nil }
+        return name
     }
     @Published var agentEnabled: Bool {
         didSet {
@@ -445,10 +495,14 @@ final class Workspace: ObservableObject {
         self.model = model
         self.agentDefaults = agentDefaults ?? .standard
         // 正式 App 只从自己的持久域读取授权，忽略启动参数和全局偏好中同名的键。
-        let saved = agentDefaults?.dictionaryRepresentation() ??
-            Bundle.main.bundleIdentifier.flatMap { UserDefaults.standard.persistentDomain(forName: $0) } ?? [:]
+        let load = {
+            agentDefaults?.dictionaryRepresentation() ??
+                Bundle.main.bundleIdentifier.flatMap { UserDefaults.standard.persistentDomain(forName: $0) } ?? [:]
+        }
+        savedAgentSettings = load
+        let saved = load()
         agentEnabled = saved["agentEnabled"] as? Bool ?? true
-        agentPairings = saved["agentPairings"] as? [String: String] ?? [:]
+        agentPairings = Self.validPairings(saved)
     }
     var viewing: Run? { history.first { $0.id == selected } }
     var isRunning: Bool { active != nil }
@@ -596,7 +650,7 @@ final class Workspace: ObservableObject {
         var next = prior.editableDraft
         next.task = text
         let run = Run(next, profile: model)
-        run.past = prior.past + [Exchange(id: prior.id, request: prior.draft.trimmed, response: answer)]
+        run.past = prior.past + [prior.exchange(answer)]
         run.thread = prior.thread
         run.lease = prior.lease
         run.browserName = prior.browserName

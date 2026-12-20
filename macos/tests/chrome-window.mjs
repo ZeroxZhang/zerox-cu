@@ -12,6 +12,7 @@ const source = pathToFileURL(resolve(process.argv[2] || '.', 'src') + '/');
 const { Driver } = await import(new URL('driver.mjs', source));
 const { CodeMode } = await import(new URL('codemode.mjs', source));
 const { InputCheck } = await import(new URL('input.mjs', source));
+const { primeChrome } = await import(new URL('system.mjs', source));
 const driver = new Driver();
 const folder = await mkdtemp('/private/tmp/zerox-cu-chrome-');
 const signal = AbortSignal.timeout(60000);
@@ -29,7 +30,13 @@ const server = createServer(async (req, res) => {
   res.end('<!DOCTYPE html><title>Local configurator</title><h1>LoadedOK</h1>' +
     '<button onclick="history.replaceState(null,\'\',\'/shop/test/configure/pending\');' +
     'this.textContent=\'Changing\';setTimeout(()=>{history.replaceState(null,\'\',\'/shop/test/configure/large\');' +
-    'this.textContent=\'ConfirmedOK\'},2600)">SelectSize</button>');
+    'this.textContent=\'ConfirmedOK\'},2600)">SelectSize</button>' +
+    '<p id="price">初始总价</p><div style="height:3000px"></div><h2>容量</h2>' +
+    '<label><input type="radio" name="size" onchange="setTimeout(()=>{' +
+    'document.getElementById(\'price\').textContent=\'新总价\';document.getElementById(\'next\').disabled=false;' +
+    'document.getElementById(\'delta\').remove();this.setAttribute(\'aria-label\',\'256 GB\')},1400)">' +
+    '256&nbsp;GB<span id="delta"> + ¥1,000</span></label>' +
+    '<h2>下一组</h2><label><input id="next" type="radio" disabled>第二项</label>');
 });
 try {
   server.listen(0, '127.0.0.1');
@@ -55,13 +62,13 @@ try {
       assert.ok(['get_window_state', 'list_windows', 'click'].includes(name));
       assert.equal(args.pid, child.pid);
       assert.equal(child.exitCode, null);
-      if (name === 'click') assert.equal(++clicks, 1);
+      if (name === 'click') assert.ok(++clicks <= 2);
       if (name === 'get_window_state') firstRead ??= Date.now();
       return driver.call(name, args, stop);
     },
   };
   runtime = new CodeMode({ driver: isolated, inputCheck: new InputCheck(), mode: 'web', fast: true, url,
-    canSee: permissions.screen_recording, webOptions: { resolve: async () => browser } });
+    canSee: permissions.screen_recording, webOptions: { resolve: async () => browser, primeChrome } });
   const run = async (script, expected) => {
     const r = await runtime.execute(script, signal);
     assert.ok(!r.isError, r.content[0].text);
@@ -69,6 +76,7 @@ try {
     assert.equal(runtime.webWindow.lease.pid, child.pid);
     assert.equal(runtime.pendingVerification, false);
     assert.equal(runtime.blocked, undefined);
+    return JSON.parse(r.content[0].text);
   };
   await run('return await web.open()', /LoadedOK/);
   const elapsed = Date.now() - firstRead;
@@ -79,7 +87,22 @@ try {
   await run('return web.read({query:"ConfirmedOK"})', /ConfirmedOK/);
   assert.ok(runtime.webWindow.lease.href.endsWith('/large'));
   assert.deepEqual([loads, opens, clicks], [1, 1, 1]);
-  console.log('PASS Chrome 慢加载、连续改址、最终内容回读', { elapsed, loads, opens, clicks });
+  const before = await run('return web.read({query:"256GB"})', /offscreen/);
+  const option = before.choices[0].options[0];
+  assert.equal(option.checked, false);
+  assert.match(option.name, /1,000/);
+  const select = ref => 'return web.choose(' + JSON.stringify(ref) + ')';
+  const after = await run(select(option.ref), /新总价/);
+  assert.equal(after.lastChoice.urlChanged, false);
+  assert.equal(after.lastChoice.wasChecked, false);
+  assert.equal(after.lastChoice.checked, true);
+  assert.equal(after.recentClicks.length, 1);
+  assert.equal(after.choices[0].options[0].checked, true);
+  assert.doesNotMatch(after.choices[0].options[0].name, /1,000/);
+  assert.ok(after.choices[1].options[0].ref);
+  await run(select(after.choices[0].options[0].ref), /already_selected/);
+  assert.deepEqual([loads, opens, clicks], [1, 1, 2]);
+  console.log('PASS Chrome 慢加载、连续改址、屏外选配、延迟回读与重复点击保护', { elapsed, loads, opens, clicks });
 } finally {
   runtime?.close();
   if (child?.pid && child.exitCode == null) { child.kill('SIGTERM'); await exited; }

@@ -41,18 +41,26 @@ function incompleteInspection(intent, answer, report) {
 
 export async function runTask({ runtime, connection, task, intent = task, signal, thinking = 'high', maxTurns = 100, log = () => {} }) {
   let turns = 0, recovery = 0, premature = 0, errors = 0, force = false, repeats = 0;
-  let previous = '', singleScrolls = 0;
+  let previous = '', singleScrolls = 0, stalledTurns = 0, finalAttempts = 0, repeatedRead = false;
   runtime.visualPlan = runtime.screen ? visualPlan(intent) : undefined;
   runtime.compare = runtime.visualPlan === 'compare';
   runtime.scanLimit = runtime.compare ? scanLimit(intent) : undefined;
   const sessionId = randomUUID();
+  const web = runtime.browser?.progress;
+  // 进入收尾后不再执行脚本。部分兼容端会忽略 tool_choice，服务端提示不能代替本地拦截。
+  let finishing = false;
   const agent = new Agent({
     initialState: { model: connection.model, tools: [runtime.tool],
       systemPrompt: [instructions(runtime), delegatedPrompt(runtime.delegation, !!runtime.browser)].filter(Boolean).join('\n'),
       thinkingLevel: thinking },
     streamFn: connection.stream,
     sessionId, toolExecution: 'sequential',
-    onPayload: enforcePTC,
+    onPayload: payload => {
+      enforcePTC(payload);
+      // 多次回到同一组空结果时，给模型一次依据现有证据收尾的机会，避免继续重放或直接丢失结果。
+      if (finishing) payload.tool_choice = 'none';
+    },
+    beforeToolCall: async () => finishing ? { block: true, reason: '已停止重复操作。请仅用现有证据回答。' } : undefined,
     onResponse: ({ status }) => {
       if (status === 429 || status >= 500) log('模型服务 HTTP ' + status + '，按退避策略重试。');
     },
@@ -90,10 +98,21 @@ export async function runTask({ runtime, connection, task, intent = task, signal
       const fingerprint = resultKey(toolResults);
       repeats = previous === fingerprint ? repeats + 1 : 0;
       previous = fingerprint;
-      if (errors >= 5 || repeats >= 5) return { action: 'end' };
+      // 同一脚本内的批量检查只算一轮。切换到新内容即可继续，无须重新发起任务。
+      stalledTurns = web?.stalls ? stalledTurns + 1 : 0;
+      repeatedRead = !bad && repeats >= 5 && toolResults.every(r =>
+        r.details?.calls?.length && r.details.calls.every(name => name === 'get_window_state'));
+      if (web && (repeatedRead || (stalledTurns >= 3 && web.exhausted)) &&
+          runtime.observed && !runtime.pendingVerification) finishing = true;
+      if (finishing) finalAttempts++;
+      if (errors >= 5 || (finalAttempts ? finalAttempts > 2 : repeats >= 5)) return { action: 'end' };
       const movements = toolResults.flatMap(r => r.details?.calls || []).filter(name => name === 'scroll' || name === 'drag');
       singleScrolls = movements.length === 1 ? singleScrolls + 1 : 0;
-      if (runtime.compare && !bad && toolResults.some(r => r.details?.scanned >= 3)) {
+      if (finishing) {
+        agent.steer(userMessage('已多次回到相同网页和查找结果。只整理现有证据并作答，不再操作。逐项核对原任务，仍缺少关键证据时明确说明缺口，委派任务标为 partial。'));
+      } else if (web?.stalls >= 2 && !runtime.pendingVerification) {
+        agent.steer(userMessage('页面没有新增证据。查找已包括屏幕外的内容，停止反复滚动或改写相同关键词。先用现有选项的 checked 和正文核对目标。足够就作答，否则只做能获得新证据且符合权限的操作。'));
+      } else if (runtime.compare && !bad && toolResults.some(r => r.details?.scanned >= 3)) {
         agent.steer(userMessage('以上是实际逐屏截图的回读。已覆盖所需范围就直接比较并回答。需要复核原图请用 return await screen.review(采集序号)，不需要把页面滚回去。若还需点击，先回到该目标的实时画面。'));
       } else if (runtime.screen?.window && singleScrolls === (runtime.compare ? 1 : 2)) {
         agent.steer(userMessage(runtime.visualPlan === 'find' ?
@@ -117,7 +136,7 @@ export async function runTask({ runtime, connection, task, intent = task, signal
       if (runtime.blocked) throw new Error(runtime.blocked);
       const last = agent.state.messages.at(-1);
       if (last.role !== 'assistant') {
-        if (errors >= 5 || repeats >= 5) throw new Error('连续操作没有进展，已停止以免重复写入。最后操作 ' + (runtime.recent.at(-1)?.calls.join(', ') || '脚本校验'));
+        if (errors >= 5 || repeats >= 5 || finishing) throw new Error('连续操作没有进展，已停止以免重复写入。最后操作 ' + (runtime.recent.at(-1)?.calls.join(', ') || '脚本校验'));
         throw new Error('达到 ' + maxTurns + ' 轮上限。请先检查界面，再根据需要调整 --max-turns。');
       }
       if (last.stopReason !== 'error' && last.stopReason !== 'aborted') {

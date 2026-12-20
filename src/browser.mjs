@@ -1,6 +1,8 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { automaticAddress, httpUrl, taskAddress } from './web-start.mjs';
 import { PageChangedError, PageUnavailableError } from './web-tabs.mjs';
+import { WebProgress } from './web-progress.mjs';
+import { clean } from './model.mjs';
 export { httpUrl } from './web-start.mjs';
 
 export function pageSummary(state) {
@@ -9,10 +11,14 @@ export function pageSummary(state) {
     [x.ref, x.role, x.name || x.value || '', x.visibility === 'in_viewport' ? '' : x.visibility].join(' ').trim());
   const words = content_refs.filter(x => x.name && !['generic', 'rootwebarea'].includes(x.role)).map(x => x.name);
   return {
-    ...state.page, ...(state.contextMenu && { contextMenu: state.contextMenu }),
+    ...state.page, ...(state.page?.url && { url: clean(state.page.url) }),
+    ...(state.page?.title && { title: clean(state.page.title) }),
+    ...(state.contextMenu && { contextMenu: state.contextMenu }),
     ...(state.notice && { notice: state.notice }),
-    actions, text: words.filter((s, i) => s !== words[i - 1]).join('\n') || state.outline || '',
+    ...(state.find && { find: { scope: state.find.scope, matches: state.find.matches, partial: state.find.partial } }),
+    ...(state.choices?.length && { choices: state.choices }),
     ...(snapshot.continuation && { continuation: snapshot.continuation }),
+    actions, text: words.filter((s, i) => s !== words[i - 1]).join('\n') || state.outline || '',
     ...(screenshot && { image: { width: screenshot.width, height: screenshot.height } }),
   };
 }
@@ -20,7 +26,7 @@ export function pageSummary(state) {
 // 过滤不停变化的快照编号，关注导航控件和视口文字本身。
 function viewKey(state) {
   const top = (state.refs || []).filter(x => x.visibility === 'in_viewport').slice(0, 18);
-  return JSON.stringify([state.page?.url, state.page?.title, state.page?.inspectorOpen,
+  return JSON.stringify([state.page?.url, state.page?.title, state.page?.inspectorOpen, state.facts?.document,
     state.contextMenu?.kind, state.contextMenu?.items.map(x => x.name), top.map(x => [x.role, x.name]),
     (state.content_refs || []).filter(x => x.name).slice(0, 10).map(x => x.name)]);
 }
@@ -58,11 +64,13 @@ export async function waitWindow(pid, call, signal, initial = []) {
 
 // 网页脚本只见任务标签的语义快照。平台适配器负责把这些动作限定在系统浏览器的任务窗口。
 export class Browser {
-  constructor(url, fast = false, task = '', attached = false) {
+  constructor(url, fast = false, task = '', attached = false, progress = new WebProgress()) {
     this.attached = attached;
     this.url = attached ? undefined : url ? httpUrl(url) : taskAddress(task);
     this.task = task;
     this.fast = fast;
+    this.progress = progress;
+    this.choiceLog = [];
   }
 
   async bind(call, signal, tabId) {
@@ -94,11 +102,14 @@ export class Browser {
       ...(shot && { max_image_dimension: 1440, screenshot_format: 'jpeg', screenshot_quality: 86 }),
     };
     const full = !query && !continuation && !scope_ref;
-    let prior, priorURL, changes = 0;
+    let prior, priorURL, changes = 0, stableSince = 0;
+    const choosing = transition?.choice && transition.status === 'sent';
+    const skipped = transition?.choice && !choosing;
+    let settling = !!choosing, headerOnly = false;
     const started = Date.now();
     for (let n = 0; ; n++) {
       // 首次确认导航和空白页轮询只读 AX，画面稳定时再截取并裁剪网页。
-      const probe = transition && n === 0;
+      const probe = transition && !skipped && (n === 0 || settling || headerOnly);
       const state = await call('get_browser_state', probe ? { ...opts, include_screenshot: false } : opts);
       const key = viewKey(state);
       const empty = !state.page?.url || state.page.url === 'about:blank' || (state.emptyDocument ?? (full &&
@@ -113,12 +124,41 @@ export class Browser {
       if (changedURL && ++changes >= 5) {
         throw new PageChangedError('任务页仍在连续跳转，无法核实稳定的落地页。');
       }
+      // 单页应用可能先出现通用导航栏与页脚，首屏正文仍为空。短暂等待实际正文，避免返回空壳。
+      if (transition?.type === 'open' && state.facts?.headerOnly && n < 5 && Date.now() - started < 2400) {
+        headerOnly = true;
+        priorURL = state.page.url;
+        await delay([200, 350, 500, 650, 750][n], undefined, { signal });
+        continue;
+      }
+      if (headerOnly) {
+        headerOnly = false;
+        prior = key;
+        priorURL = state.page?.url;
+        continue;
+      }
+      // 选中标志、依赖选项和正文可能分批更新。只轮询原页面，稳定后再取一次截图，绝不重发点击。
+      if (choosing && !noEvidence && n < 10 && Date.now() - started < 5500) {
+        const elapsed = Date.now() - started;
+        if (prior !== key) stableSince = elapsed;
+        const locked = this.facts?.disabled && state.facts?.enabled <= this.facts.enabled;
+        settling = elapsed - stableSince < 420 || elapsed < (locked ? 2800 : 800);
+        if (settling || probe) {
+          prior = key;
+          priorURL = state.page?.url;
+          if (settling) await delay([200, 340, 480, 650][n] ?? 750, undefined, { signal });
+          continue;
+        }
+      } else if (settling && (!noEvidence || n >= 10)) {
+        settling = false;
+        if (probe) continue;
+      }
       // 地区提示、字体和异步入口可能在首屏完成后挪动点击坐标。
       // 发生导航后等待连续两次读取稳定，只重读页面，不重发导航或点击。
       if (noEvidence || changedURL || (n < 5 && ((full && empty && !state.contextMenu) || (state.missingFrame && n < 2) ||
           (transition?.type === 'rightClick' && !state.contextMenu && n < 3) ||
           (transition?.type === 'inspect' && !state.page?.inspectorOpen) ||
-          (transition && (prior !== key || (unchanged && n < 3)))))) {
+          (transition && !skipped && (prior !== key || (unchanged && n < 3)))))) {
         prior = key;
         priorURL = state.page?.url;
         if (noEvidence && state.emptyDocument) opts.include_screenshot = true;
@@ -127,15 +167,40 @@ export class Browser {
         continue;
       }
       this.shot = state.screenshot;
+      this.facts = state.facts;
+      const before = this.location;
       this.location = state.page?.url;
       this.key = key;
       this.transition = null;
       const summary = pageSummary(state);
+      const sameOrigin = before && this.location && new URL(before).origin === new URL(this.location).origin;
+      if (!sameOrigin || transition?.type === 'selectTab' || transition?.type === 'go' ||
+          (transition && !transition.choice && before !== this.location)) {
+        this.choiceLog.length = 0;
+        this.initialChoices = undefined;
+      }
+      if (transition?.type === 'open' && state.facts?.selection) this.initialChoices = state.facts.selection;
+      if (transition?.choice && before && this.location) {
+        // 回读只使用原窗口完整网页中的唯一状态，不把“已经发送”写成“已经选中”。
+        const checked = sameOrigin && transition.observation ? state.observedChoices?.get(transition.observation) ?? null : null;
+        summary.lastChoice = { ...transition.choice, status: transition.status, checked, urlChanged: before !== this.location };
+        if (choosing && sameOrigin) {
+          this.choiceLog.push({ name: clean(summary.lastChoice.name), checked, urlChanged: before !== this.location });
+          if (this.choiceLog.length > 8) this.choiceLog.shift();
+        }
+        if (choosing && prior !== key) summary.notice ??= '页面内容还在更新。核对当前选项和正文，必要时只回读，不要重发点击。';
+      }
+      this.progress.observe(state, summary, transition);
       if (state.contextMenu?.kind === 'browser' && !state.contextMenu.items.length) summary.notice = '已打开浏览器菜单，当前没有可用选项。可用 web.dismissMenu() 关闭菜单。';
       else if (transition?.type === 'rightClick' && !state.contextMenu) summary.notice ??= '右键已发送，暂未识别到菜单。请核对画面和页面内容，不要直接重复点击。';
       else if (transition?.type === 'inspect' && !state.page?.inspectorOpen) summary.notice = '已选择检查，尚未确认开发者工具打开。';
       else if ((full && unchanged) || state.waiting) summary.notice ??= '未观测到导航或首屏变化，先检查是否打开了新标签或出现弹窗，避免重复操作。';
-      return summary;
+      const { notice, lastChoice, ...rest } = summary;
+      // 只保留核对过程所需的简短记录。旧控件引用不能再次操作。
+      const recentClicks = this.choiceLog.map(x => ({ ...x, name: x.name.slice(0, 48) }));
+      return { ...(notice && { notice }), ...(lastChoice && { lastChoice }),
+        ...(this.initialChoices && { initialChoices: this.initialChoices }),
+        ...(recentClicks.length && { recentClicks }), ...rest };
     }
   }
 
@@ -176,7 +241,7 @@ export class Browser {
     const wantsNavigation = name === 'go' || name === 'click' || (name === 'type' && arg?.text?.endsWith('\n'));
     const menu = name === 'rightClick' || name === 'dismissMenu';
     this.transition = menu ? { type: name } : result.status === 'inspect' ? { type: 'inspect' } :
-      wantsNavigation ? { type: name, previous: this.key } : null;
+      wantsNavigation ? { type: name, previous: this.key, status: result.status, choice: result.choice, observation: result.observation } : null;
     this.shot = null;
     const pause = this.fast ? (wantsNavigation ? 90 : 65) : (wantsNavigation ? 460 : 230);
     await delay(pause, undefined, { signal });

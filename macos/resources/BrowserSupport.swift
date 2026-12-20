@@ -1,8 +1,9 @@
 import AppKit
+import ApplicationServices
 import ImageIO
 import UniformTypeIdentifiers
 
-// 只查询 URL scheme 的 LaunchServices 默认处理程序。这个辅助程序不启动应用或发送键鼠事件。
+// 这个辅助程序不启动应用、不请求新增授权，也不发送键鼠事件。
 let args = Array(CommandLine.arguments.dropFirst())
 if args.count == 2 && args[0] == "resolve" && ["http", "https"].contains(args[1]) {
     let probe = URL(string: args[1] + "://example.com/")!
@@ -14,6 +15,17 @@ if args.count == 2 && args[0] == "resolve" && ["http", "https"].contains(args[1]
     let data: [String: Any] = ["bundle": identifier, "name": app.deletingPathExtension().lastPathComponent,
         "pids": pids, "scheme": args[1]]
     FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: data))
+} else if args.count == 2 && args[0] == "chrome-role" {
+    // Chrome 可能只发布浏览器外壳。读应用的 AXRole 让浏览器识别辅助功能客户端。
+    // 不修改 AX 开关，不枚举窗口，也不以这次探测替代原窗口的网页核验。
+    guard let pid = pid_t(args[1]), pid > 0,
+          let app = NSRunningApplication(processIdentifier: pid),
+          app.bundleIdentifier == "com.google.Chrome", !app.isTerminated, AXIsProcessTrusted() else { exit(3) }
+    let application = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(application, 0.6)
+    var role: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(application, kAXRoleAttribute as CFString, &role) == .success,
+          role as? String == "AXApplication" else { exit(4) }
 } else if args == ["handlers"] {
     // 桌面任务可能按名称或路径启动浏览器。只在本机比对同时注册 HTTP 和 HTTPS 的应用。
     let urls = ["http", "https"].map { scheme in

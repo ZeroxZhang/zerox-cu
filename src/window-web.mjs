@@ -3,7 +3,9 @@ import { httpUrl, waitWindow } from './browser.mjs';
 import { cropPage, defaultBrowser, pageRect } from './system.mjs';
 import { backgroundBundle, backgroundTitle, openBackgroundWindow } from './background-web.mjs';
 import { chromeWindow } from './input.mjs';
+import { clean } from './model.mjs';
 import { ContextMenu, pageMenuItems, popupMenus } from './web-menu.mjs';
+import { checked, choiceRole, folded, inView, pageFacts, WebProgress } from './web-progress.mjs';
 import { mainWindows, browserControls, tabsOf, selectedTab, pageOf, label, tabTitle, windowTabs,
   readTabStrip, selectExisting, validateTabs, digest, TransitionError, PageChangedError, PageUnavailableError } from './web-tabs.mjs';
 
@@ -12,6 +14,7 @@ const pause = (signal, ms = 170) => wait(ms, signal);
 const sameSite = (a, b) => new URL(a).hostname.replace(/^www\./, '') === new URL(b).hostname.replace(/^www\./, '');
 const stripKey = titles => digest(JSON.stringify(titles));
 const pageLoadTimeout = 20000;
+const chromeStartTimeout = 60000;
 const routeLifetime = 60000;
 
 // 区分网页尚未交给辅助功能、浏览器错误页和窗口归属变化，不把地址栏内容当成网页。
@@ -47,9 +50,10 @@ function relatedAddress(route, to) {
     left.slice(0, -1).every((part, i) => part === right[i]);
 }
 
-function pageStamp(root, tabs, nodes) {
+function pageStamp(root, tabs, nodes, forChoice = false) {
   const title = label(root);
-  if (!title) return;
+  // 缺少网页标题时，选项仍需比较标签栏、正文标题与控件。普通导航保持原有要求。
+  if (!title && !forChoice) return;
   // 仅保存少量本地摘要，避免依靠相同标题接入不同内容。动态文字和控件编号不参与比较。
   const heading = nodes.find(x => x.role === 'AXHeading' && label(x));
   const text = !heading && nodes.find(x => x.role === 'AXStaticText' && label(x));
@@ -68,6 +72,16 @@ function matchesPage(old, current) {
   // 公共导航链接不能证明是同一条记录。优先对照正文标题，缺少标题时要求非链接控件组完全一致。
   if (old.heading || current.heading) return !!old.heading && old.heading === current.heading;
   return !!old.controls && old.controls === current.controls && old.text === current.text;
+}
+
+function sameChoicePage(old, current) {
+  return !!old && !!current && old.key === current.key && old.heading === current.heading;
+}
+
+function choiceStamp(root, strip, nodes) {
+  const tabs = tabsOf(strip);
+  const active = tabs[selectedTab(strip, tabs)];
+  return pageStamp(root, active ? [active] : [], nodes, true);
 }
 
 // 只接收操作后唯一新增且已激活的标签。去掉它应能还原原标签栏，不能把原有的其他标签接入任务。
@@ -89,7 +103,67 @@ function addressField(state) {
   if (named.length === 1) return named[0];
 }
 
+// 冷启动时 Chrome 可能早已显示标题和地址，但尚未提供网页树。地址栏仅用于判断是否值得继续
+// 等待，不能用于确认页面、交付内容或授权操作。任何输出仍须经过 pageOf 和 validate。
+function waitingForChromePage(state, expected) {
+  const tabs = tabsOf(state);
+  if (tabs.length !== 1 || selectedTab(state, tabs) !== 0) return false;
+  const address = addressField(state);
+  if (typeof address?.value !== 'string' || !address.value.trim()) return false;
+  try {
+    const target = new URL(expected);
+    const shown = address.value.trim();
+    const current = new URL(/^https?:\/\//i.test(shown) ? shown : target.protocol + '//' + shown);
+    return !current.username && !current.password && current.protocol === target.protocol &&
+      current.port === target.port && sameSite(current, target) &&
+      current.pathname.replace(/\/$/, '') === target.pathname.replace(/\/$/, '');
+  } catch { return false; }
+}
+
 const fingerprint = x => JSON.stringify([x.role, label(x), x.url, x.automation_id]);
+const section = node => node.role === 'AXHeading' || (node.role === 'AXRadioGroup' && !!label(node));
+const choiceKey = (node, heading, owner) => JSON.stringify([owner, heading, fingerprint(node)]);
+
+// AX 序号是临时的。用所属分组的层次和稳定标识核对同名选项，避免切换记录后误选。
+function groupOwners(nodes) {
+  const owners = new Map();
+  for (const node of nodes) {
+    if (node.element_index == null) continue;
+    const parent = owners.get(node.parent_index);
+    const id = node.automation_id || label(node);
+    const group = id && (node.role === 'AXRadioGroup' || node.role === 'AXGroup');
+    owners.set(node.element_index, group ? digest(JSON.stringify([parent, node.role, id])) : parent);
+  }
+  return owners;
+}
+
+// 选择后有的商店把「容量 + 货币差价」改成「容量」。此键只供只读核验，不能用于定位或发送点击。
+function observationKey(node, heading, owner) {
+  const name = label(node);
+  const base = heading && choiceRole(node) === 'radio' ?
+    name.replace(/\s+[+−-]\s*(?:\p{Sc}|RMB|CNY|USD|HKD|EUR|GBP|CAD|AUD|JPY|INR)\s*\d[\d,.]*$/u, '') : name;
+  return digest(JSON.stringify([owner, heading, choiceRole(node), base, node.url, node.automation_id]));
+}
+
+// 仅对完整网页中前后都唯一、同标题下的同名单选项容忍序号平移。歧义项不能靠首个匹配恢复。
+function choiceAnchors(nodes) {
+  let heading = '';
+  const headings = new Map(), unique = new Map(), observed = new Map();
+  const owners = groupOwners(nodes);
+  for (const node of nodes) {
+    if (section(node)) heading = label(node);
+    if (!choiceRole(node)) continue;
+    headings.set(node, heading);
+    if (!label(node)) continue;
+    const owner = owners.get(node.parent_index);
+    const observation = observationKey(node, heading, owner);
+    observed.set(observation, observed.has(observation) ? null : checked(node));
+    const key = choiceKey(node, heading, owner);
+    unique.set(key, unique.has(key) ? null : node);
+  }
+  return { headings, owners, unique, observed };
+}
+
 const geometry = x => x && [x.x, x.y, x.w ?? x.width, x.h ?? x.height].join(',');
 const actionable = new Set(['AXLink', 'AXButton', 'AXTextField', 'AXTextArea', 'AXMenuButton', 'AXPopUpButton',
   'AXCheckBox', 'AXRadioButton', 'AXComboBox', 'AXSlider', 'AXDisclosureTriangle', 'AXMenuItem']);
@@ -110,42 +184,82 @@ export function contentOf(state, page) {
   return nodes;
 }
 
+// 先搜索完整标签，再取命中附近的原文。不能用截短后的展示名判定整页无结果。
+function excerpt(text, needles, limit) {
+  const prefix = text.slice(0, limit);
+  if (!needles.length || text.length <= limit || needles.some(key => folded(prefix).includes(key))) return prefix;
+  const full = folded(text);
+  const hit = needles.find(key => full.includes(key));
+  if (!hit) return prefix;
+  const start = Math.max(0, full.indexOf(hit) - Math.max(0, Math.min(60, limit - hit.length - 1)));
+  let offset = 0, position = 0;
+  for (const char of text) {
+    if (position >= start) break;
+    position += folded(char).length;
+    offset += char.length;
+  }
+  return '…' + text.slice(offset, offset + limit - 1);
+}
+
 export function describePage(state, page, options, generation, nodes = contentOf(state, page)) {
-  const area = page.frame;
-  const needles = String(options.query || '').toLowerCase().split('|').filter(Boolean);
-  const visible = node => {
-    const f = node.frame;
-    return f && f.w > 1 && f.h > 1 && f.x < area.x + area.w && f.y < area.y + area.h && f.x + f.w > area.x && f.y + f.h > area.y;
-  };
-  const refs = [], words = [], index = new Map();
+  const needles = [...new Set(String(options.query || '').split('|').map(folded).filter(Boolean))];
+  const refs = [], words = [], index = new Map(), choices = [], hits = [];
   const start = Math.max(0, parseInt(options.continuation, 10) || 0);
   const scoped = new Set(options.scope == null ? [] : [options.scope]);
-  let seen = 0, more;
-  for (const node of nodes) {
+  let seen = 0, more, heading = '', group, choiceSize = 0;
+  for (const [position, node] of nodes.entries()) {
     if (options.scope != null && node.element_index !== options.scope && !scoped.has(node.parent_index)) continue;
     if (node.element_index != null) scoped.add(node.element_index);
-    const name = label(node).slice(0, 420);
-    if (needles.length && !needles.some(k => (name + ' ' + (node.url || '')).toLowerCase().includes(k))) continue;
-    if (seen++ < start) continue;
-    if (seen - start > 390) { more = String(seen - 1); break; }
+    const text = clean(label(node));
+    const role = choiceRole(node);
+    if (section(node)) {
+      heading = text;
+      group = undefined;
+    }
     const target = actionable.has(node.role) && node.element_token && node.enabled !== false;
+    const readable = text && (node.role === 'AXStaticText' || node.role === 'AXHeading' || node.role === 'AXImage' || target || role);
+    if (!target && !readable) continue;
+    if (needles.length) {
+      const terms = [text, clean(node.url || ''), role ? heading : ''].map(folded);
+      if (!needles.some(k => terms.some(term => term.includes(k)))) continue;
+    }
+    if (seen < start) { seen++; continue; }
+    if (seen - start >= 390 || choiceSize > 5400) { more = String(seen); break; }
+    seen++;
+    const name = excerpt(text, needles, 420);
+    const groupName = role && excerpt(heading, needles, 120);
+    if (needles.length) hits.push([position, heading, fingerprint(node), name, groupName, role && checked(node)]);
+    let ref;
     if (target) {
-      const ref = 'p' + generation + ':' + node.element_index;
-      refs.push({ ref, role: roleName(node), name: name || roleName(node), visibility: visible(node) ? 'in_viewport' : 'offscreen' });
+      ref = 'p' + generation + ':' + node.element_index;
+      refs.push({ ref, role: roleName(node), name: name || roleName(node), visibility: inView(node, page.frame) ? 'in_viewport' : 'offscreen' });
       index.set(ref, node);
     }
-    if (name && (node.role === 'AXStaticText' || node.role === 'AXHeading' || node.role === 'AXImage' || target)) {
-      words.push({ role: roleName(node), name });
+    if (role && name) {
+      if (group?.role !== role) {
+        group = { heading: groupName, role, options: [] };
+        choices.push(group);
+      }
+      group.options.push({ name, checked: checked(node), ...(ref && { ref }), ...(node.enabled === false && { disabled: true }) });
+      choiceSize += name.length + 60;
     }
+    if (readable) words.push({ role: roleName(node), name });
   }
-  return { index, snapshot: { continuation: more }, refs, content_refs: words };
+  const find = needles.length && {
+    key: digest(JSON.stringify(needles.sort())), result: digest(JSON.stringify(hits)),
+    scope: options.scope == null ? 'document' : 'control', matches: Math.max(0, seen - start),
+    partial: !!(state.truncated || more || start),
+  };
+  return { index, snapshot: { continuation: more }, refs, content_refs: words, choices, find,
+    facts: pageFacts(state, page, nodes) };
 }
 
 // 适配网页操作到已有系统浏览器的专用窗口。所有与应用的交互仍然由传入的 CodeMode 调用完成。
 export class WebWindow {
   constructor({ resolve = defaultBrowser, crop = cropPage, canSee = true, fast = false, resume, emit, picks, checkpoint, recovery,
-    isolated = false, launch = openBackgroundWindow } = {}) {
+    isolated = false, launch = openBackgroundWindow, primeChrome } = {}) {
     this.resolve = resolve;
+    this.primeChrome = primeChrome;
     this.isolated = isolated;
     this.launch = launch;
     this.crop = crop;
@@ -163,6 +277,7 @@ export class WebWindow {
     this.generation = 0;
     this.tabCount = 1;
     this.refs = new Map();
+    this.progress = new WebProgress();
     this.tab = 0;
   }
 
@@ -359,6 +474,12 @@ export class WebWindow {
 
   get following() { return this.navigation?.until > Date.now(); }
 
+  guardChoice(owner, sent) {
+    this.navigation = this.route = undefined;
+    this.choiceRoute = { owner, stamp: this.choices.stamp, href: this.location, interacted: sent,
+      until: sent ? Date.now() + routeLifetime : undefined };
+  }
+
   async clickPage(strip, link, input, call) {
     let address;
     try { if (link) address = httpUrl(link, this.location); } catch { /* 脚本按钮无可验证的目标网址。 */ }
@@ -405,6 +526,11 @@ export class WebWindow {
     const href = httpUrl(root.url);
     const tabs = tabsOf(strip), tab = selectedTab(strip, tabs), tabCount = Math.max(1, tabs.length);
     if (tab < 0) throw new PageChangedError('未能确认唯一的任务标签页，请检查当前页面。');
+    // 延长等待只为原网址保留。即使中间一帧命中过，也不能把下一帧其他页面交给脚本。
+    const startup = this.chromeStart;
+    if (startup?.extended && (this.w !== startup.window || tabs.length !== 1 || tab !== 0 || href !== startup.href)) {
+      throw new PageChangedError('等待 Chrome 加载期间目标已改变，未读取其他页面。请重新选择任务页面。');
+    }
     // 新启动的系统浏览器可能恢复私人页面。首次须见到目标站点，或已通过地址栏验证提交了该网址。
     if (reading && this.expected === href) this.expectedSeen = true;
     const verified = this.isolated || this.expectedSeen;
@@ -421,6 +547,17 @@ export class WebWindow {
     if (!child && (tabCount !== this.tabCount || tab !== this.tab)) {
       throw new PageChangedError('任务窗口的标签已被切换。请重新选择标签页继续。');
     }
+    // 选项只授权回读原页面，不继承普通链接的跨页或新标签许可。每次探测都与点击前的状态核对。
+    const choiceNodes = this.choiceRoute && contentOf(state, root);
+    const currentChoice = this.choiceRoute && choiceStamp(root, strip, choiceNodes);
+    if (this.choiceRoute) {
+      if (this.lease?.pid !== this.w.pid || this.lease?.window_id !== this.w.window_id || child ||
+          (!this.choiceRoute.interacted && href !== this.choiceRoute.href) ||
+          (this.choiceRoute.owner && !new Set(groupOwners(choiceNodes).values()).has(this.choiceRoute.owner)) ||
+          !sameChoicePage(this.choiceRoute.stamp, currentChoice)) {
+        throw new PageChangedError('选项操作后无法核实原任务页面，已停止回读。请核对页面后继续。');
+      }
+    }
     if (child) {
       // 新标签的标题先于网页树更新。此时 AX 可能仍返回上一页，不能把它记作新页或向模型交付。
       if (action.link) {
@@ -434,9 +571,9 @@ export class WebWindow {
       if (this.picks && !action.sawLink) throw new PageChangedError('无法核对新标签的来源，请选择目标标签页继续。');
     }
     if (this.location && href !== this.location && !action && !this.expected && !(reading && !this.lease && this.resumeIsolated)) {
-      const route = this.route;
+      const route = this.choiceRoute ?? this.route;
       if (!route || route.until <= Date.now() || this.lease?.window_id !== this.w.window_id ||
-          !relatedAddress(route, href) || !matchesPage(route.stamp, pageStamp(root, tabs, contentOf(state, root)))) {
+          !relatedAddress(route, href) || !matchesPage(route.stamp, currentChoice ?? pageStamp(root, tabs, contentOf(state, root)))) {
         throw new PageChangedError(this.isolated ? '任务页面的地址已改变，请核对独立窗口后继续。' :
           '任务标签的地址已改变。请重新选择标签页继续。');
       }
@@ -477,27 +614,37 @@ export class WebWindow {
     }
     // 只在本轮新建的专用窗口或本轮刚刚操作过的页面短时跟踪，不凭历史 URL 接管新页面。
     // 有明确目标的链接独占跳转许可。不能让普通页面改址规则接管未命中链接的请求。
-    const interaction = this.following && !this.navigation.link;
-    if (!this.picks && stamp && lease.tabCount === 1 && (this.expected || interaction)) {
-      this.route = { stamp, href: lease.href, interacted: interaction,
-        until: interaction ? this.navigation.routeUntil : Date.now() + routeLifetime };
+    const until = this.choiceRoute?.until ?? (this.following && !this.navigation.link ? this.navigation.routeUntil : undefined);
+    this.choiceRoute = undefined;
+    if (!this.picks && stamp && lease.tabCount === 1 && (this.expected || until)) {
+      this.route = { stamp, href: lease.href, interacted: !!until, until: until ?? Date.now() + routeLifetime };
     } else if (this.route?.stamp.key !== stamp?.key || lease.tabCount !== 1) this.route = undefined;
     if (moved || !this.following || !this.navigation.link) this.navigation = undefined;
     else this.navigation.settled = true;
     this.openingChrome = false;
+    this.chromeStart = undefined;
     this.expectedSeen = false;
     this.expected = this.priorAddress = this.initial = undefined;
   }
 
   async snapshot(options, call, signal, accept) {
     let state, root, frame, strip, lease;
-    const started = Date.now();
+    // 首次打开会进行多轮语义探测和最终截图。共用一次冷启动时限，不为每轮重新计时。
+    if (this.chrome && this.initial && !this.lease && !this.openingChrome && !this.picks && !this.resume) {
+      this.chromeStart ??= { window: this.w, href: httpUrl(this.initial), started: Date.now() };
+    }
+    const startup = this.chromeStart;
+    const started = startup?.started ?? Date.now();
     let confirming, loading = false, failures = 0;
     for (let n = 0; ; n++) {
       try {
         root = undefined;
         ({ state, frame, strip } = await this.state(call, options.include_screenshot && !loading));
         root = pageOf(state);
+        if (root && startup?.matched && Date.now() - started >= pageLoadTimeout) startup.extended = true;
+        if (startup?.extended && Date.now() - started >= chromeStartTimeout) {
+          throw new PageUnavailableError('page_unavailable', 'Chrome 仍未提供稳定的任务网页，请检查页面加载状态。');
+        }
         const hop = !this.lease && this.resume?.hop;
         if (hop?.expires > Date.now() && n < 5 && root && digest(root.url) !== hop.target) {
           throw new TransitionError('正在核对中断时的跳转。');
@@ -525,13 +672,32 @@ export class WebWindow {
         if (error instanceof PageUnavailableError) {
           // 浏览器先创建窗口，再发布 AXWebArea。只轮询原窗口，在脚本调用上限内保留后续核验空间。
           const elapsed = Date.now() - started;
-          if (n >= 24 || elapsed >= pageLoadTimeout || (error.code === 'browser_error_page' && n >= 3)) throw error;
+          const toolbarOnly = this.chrome && error.code === 'page_unavailable' && !state.truncated &&
+            !state.elements.some(x => x.role === 'AXWebArea') && state.elements.some(x => x.role === 'AXTextField');
+          const cold = toolbarOnly && startup && startup.window === this.w && waitingForChromePage(strip, startup.href);
+          if (cold) startup.matched = true;
+          const timeout = cold ? chromeStartTimeout : pageLoadTimeout;
+          if (n >= (cold ? 42 : 24) || elapsed >= timeout || (error.code === 'browser_error_page' && n >= 3)) throw error;
           if (!loading && n >= 2) this.emit?.({ type: 'phase', message: '等待任务网页加载，正在核对原窗口' });
+          if (cold && elapsed >= pageLoadTimeout && !startup.extended) {
+            startup.extended = true;
+            this.emit?.({ type: 'phase', message: 'Chrome 尚未提供网页内容，正在原窗口等待，未重复打开' });
+          }
           loading = n >= 2;
           confirming = undefined;
-          await wait(Math.min(pageLoadTimeout - elapsed, [80, 160, 300, 500, 750][n] ?? 1000), signal);
+          // 部分后台 Chrome 窗口已显示地址栏，网页树却一直未发布。只探测一次应用角色，
+          // 留出渲染进程发布网页的时间。下一轮仍须核对相同窗口、标签和真实网页区域。
+          if (loading && toolbarOnly && this.primeChrome && this.primedWindow !== this.w) {
+            this.primedWindow = this.w;
+            const primed = await this.primeChrome(this.w.pid, signal);
+            await wait(Math.max(0, Math.min(timeout - (Date.now() - started), primed ? 2350 : 1000)), signal);
+            continue;
+          }
+          const pause = [80, 160, 300, 500, 750][n] ?? (elapsed >= pageLoadTimeout ? 2500 : 1000);
+          await wait(Math.min(timeout - elapsed, pause), signal);
           continue;
         }
+        if (startup?.extended && error instanceof PageChangedError) throw error;
         const reconnecting = !this.lease && this.resume?.hop?.expires > Date.now();
         if (!(error instanceof TransitionError) || n >= 24 || failures >= 10 ||
             (root && !this.following && !this.expected && !reconnecting && failures >= 2)) throw error;
@@ -557,12 +723,19 @@ export class WebWindow {
     const inspectorOpen = strip.elements.some(x => x.role === 'AXWebArea' && /^devtools:\/\//i.test(x.url) &&
       x.parent_index === pageOf(strip)?.parent_index && x.frame?.w > 40 && x.frame.h > 40);
     this.refs = index;
+    this.choices = choiceAnchors(nodes);
+    this.choices.stamp = choiceStamp(root, strip, nodes);
+    if (state.truncated) {
+      this.choices.unique.clear();
+      this.choices.observed.clear();
+    }
     this.geometry = geometry(root.frame);
     const rect = frame && pageRect(state, root);
     const image = rect && await this.crop(frame, state, rect, signal);
     this.rect = image && rect;
     accept(image, lease, label(root), pageStamp(root, tabsOf(strip), nodes));
-    return { ...page, page: { url: root.url, title: label(root), ...(inspectorOpen && { inspectorOpen }) }, screenshot: this.rect,
+    return { ...page, observedChoices: this.choices.observed,
+      page: { url: root.url, title: label(root), ...(inspectorOpen && { inspectorOpen }) }, screenshot: this.rect,
       emptyDocument: !nodes.some(x => (actionable.has(x.role) && x.element_token && x.enabled !== false) ||
         (['AXHeading', 'AXStaticText', 'AXImage'].includes(x.role) && label(x))),
       contextMenu, ...(menus.length && !contextMenu && { notice: '窗口中有无法核实来源的菜单，请先关闭后再继续。' }),
@@ -648,7 +821,7 @@ export class WebWindow {
       return { status: 'navigated', url: args.url };
     }
     const pos = {};
-    let frame, link, point;
+    let frame, link, point, choice, observation, owner;
     if (args.ref) {
       const old = this.refs.get(args.ref);
       const nodes = contentOf(state, page);
@@ -658,6 +831,39 @@ export class WebWindow {
       if (!fresh && clicking && old?.role === 'AXLink' && /^https?:\/\//i.test(old.url)) {
         const matches = nodes.filter(x => x.role === 'AXLink' && fingerprint(x) === id);
         if (matches.length === 1) fresh = matches[0];
+      }
+      if (old && name === 'browser_click' && choiceRole(old)) {
+        const stamp = choiceStamp(page, strip, nodes);
+        const current = choiceAnchors(nodes);
+        owner = this.choices.owners.get(old.parent_index);
+        if (!sameChoicePage(this.choices.stamp, stamp) || (!stamp.heading && stamp.text !== this.choices.stamp.text) ||
+            (owner && !new Set(current.owners.values()).has(owner))) {
+          throw new PageChangedError('选择前任务页面已改变，未发送点击。请核对原页面后继续。');
+        }
+        const heading = this.choices.headings.get(old);
+        const identity = choiceKey(old, heading, owner);
+        const unique = current.unique.get(identity);
+        // 新插入的同名控件可能恰好占用旧序号。即使序号命中，操作前后也必须在同组唯一。
+        if (state.truncated || this.choices.unique.get(identity) !== old || !unique) throw new RefreshPageError();
+        if (!fresh && heading && choiceRole(old) === 'radio' && checked(old) === false && checked(unique) === false) {
+          fresh = unique;
+        }
+        if (fresh !== unique || choiceRole(fresh) !== choiceRole(old) ||
+            !fresh.element_token || fresh.enabled === false) throw new RefreshPageError();
+        choice = { role: choiceRole(fresh), name: clean(label(fresh)).slice(0, 180),
+          heading: clean(heading).slice(0, 120), wasChecked: checked(fresh) };
+        const key = observationKey(fresh, heading, owner);
+        if (this.choices.observed.get(key) != null && current.observed.get(key) != null) observation = key;
+        if (choice.role === 'radio' && choice.wasChecked === true) {
+          this.guardChoice(owner, false);
+          return { status: 'already_selected', choice, observation };
+        }
+        if (checked(old) !== checked(fresh)) throw new RefreshPageError();
+        if (observation && choice.role === 'radio' && choice.wasChecked === false &&
+            this.progress.unchangedChoice(observation, pageFacts(state, page, nodes))) {
+          this.guardChoice(owner, false);
+          return { status: 'unchanged_choice', choice, observation };
+        }
       }
       if (!fresh?.element_token || fresh.enabled === false) throw new Error('网页控件已经变化。请重新 web.read()，使用新引用。');
       frame = fresh.frame;
@@ -690,12 +896,20 @@ export class WebWindow {
       const menu = new ContextMenu(point, pageMenuItems(contentOf(state, page), page.frame));
       await call('right_click', { ...w, ...pos, delivery_mode });
       this.menu = menu;
+    } else if (name === 'browser_click' && choice) {
+      this.guardChoice(owner, true);
+      await call('click', { ...w, ...pos, delivery_mode });
     } else if (name === 'browser_click') {
       await this.clickPage(strip, link, pos, call);
     } else if (name === 'browser_pointer' && args.action === 'scroll') {
       const delta = Number(args.delta_y);
       if (!Number.isFinite(delta) || delta === 0) throw new Error('滚动距离无效。');
-      await call('scroll', { ...w, direction: delta > 0 ? 'down' : 'up', by: 'page', amount: Math.max(1, Math.round(Math.abs(delta) / page.frame.h)) });
+      const direction = delta > 0 ? 'down' : 'up';
+      const amount = Math.max(1, Math.round(Math.abs(delta) / page.frame.h));
+      if (this.progress.beforeScroll(pageFacts(state, page, contentOf(state, page)), direction, amount)) {
+        return { status: 'skipped', effect: '重复滚动已跳过，请先回读网页。' };
+      }
+      await call('scroll', { ...w, direction, by: 'page', amount });
     } else if (name === 'browser_pointer' && args.action === 'hover' && pos.element_token) {
       const rect = pageRect(state, page);
       const win = state.window_bounds;
@@ -717,6 +931,6 @@ export class WebWindow {
         this.follow(strip);
       }
     } else throw new Error('网页操作缺少有效引用或参数。');
-    return { status: 'sent' };
+    return { status: 'sent', ...(choice && { choice, observation }) };
   }
 }

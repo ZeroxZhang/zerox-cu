@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { isRead, ActionQueue, retryRead } from './queue.mjs';
 import { Browser, clickMethod, waitWindow } from './browser.mjs';
 import { WebWindow, RefreshPageError } from './window-web.mjs';
+import { checked, choiceRole } from './web-progress.mjs';
 import { PageChangedError, PageUnavailableError } from './web-tabs.mjs';
 import { defaultBrowser, browserLaunch } from './system.mjs';
 import { Screen, screenMethods } from './screen.mjs';
@@ -86,7 +87,7 @@ export class CodeMode {
     this.mode = mode;
     if (mode === 'web') {
       this.webWindow = new WebWindow({ canSee, fast, emit, resume, checkpoint, recovery, ...webOptions });
-      this.browser = new Browser(resume?.href ?? url, fast, task, !!this.webWindow.picks);
+      this.browser = new Browser(resume?.href ?? url, fast, task, !!this.webWindow.picks, this.webWindow.progress);
     } else if (mode === 'desktop') {
       if (canSee) this.screen = new Screen(vision);
       if (delegation) this.pendingWindows = new Set();
@@ -128,7 +129,7 @@ export class CodeMode {
     if (this.blocked) throw new Error(this.blocked);
     const number = ++this.stats.scripts;
     const checking = this.recovery && !this.observed;
-    const trace = [], calls = [], frames = new Map(), operations = [];
+    const trace = [], calls = [], frames = new Map(), operations = [], webNotes = [];
     let pageTitle, pageHost, scanned, reviewScreen, scanIndex, menuMessage, menuEvidence;
     const start = Date.now();
     this.emit?.({ type: 'step', number });
@@ -262,6 +263,8 @@ export class CodeMode {
 
     const act = async (name, arg, subSignal, inScreen = false) => {
       const call = (method, params) => dispatch(method, params, subSignal);
+      const choose = this.browser && name === 'choose';
+      if (choose) name = 'click';
       checkDelegatedAction(this.delegation, !!this.browser, name, arg, process.ppid);
       if (this.browser) name = clickMethod(name, arg);
       else if (name === 'click' && arg?.button === 'right' && allowed.includes('right_click')) {
@@ -275,6 +278,12 @@ export class CodeMode {
         if (checking && !['open', 'read', 'tabs'].includes(name)) throw new Error('继续任务的首轮仅核对当前页面，请先返回回读结果。');
         // 同一个浏览器窗口的读写必须串行，旧的 AX token 会在下一次读取时失效。
         const job = this.webLock.then(async () => {
+          if (choose) {
+            const node = typeof arg === 'string' && this.webWindow.refs.get(arg);
+            if (!node || choiceRole(node) !== 'radio' || checked(node) == null) {
+              throw new Error('web.choose 只接收最新 choices 中状态明确的单选项 ref。本次未点击。');
+            }
+          }
           if (refreshedPage && !['open', 'read', 'tabs'].includes(name)) {
             throw new Error('网页已更新，本轮剩余操作未发送。核对新快照后再用下一段脚本操作。');
           }
@@ -321,6 +330,13 @@ export class CodeMode {
           let result;
           try {
             result = await this.browser.invoke(name, arg, invoke, subSignal);
+            if (choose) {
+              // 选择和回读共用同一个串行任务，其他排队的读取不能取走这次选择的结果。
+              trace.push('read');
+              operations.push('read');
+              const { actions, ...page } = await this.browser.read({ shot: true }, invoke, subSignal);
+              result = page;
+            }
           } catch (error) {
             if (!(error instanceof RefreshPageError)) throw error;
             // 新画面在脚本返回后才会交给模型。即使脚本捕获错误，也不能让排队中的旧坐标落在新页面上。
@@ -335,6 +351,22 @@ export class CodeMode {
               clip(encode(page), 6000));
           }
           commit();
+          if (name === 'open' && result.initialChoices && operations.at(-1) !== 'read') {
+            const { total, selected, unknown, partial } = result.initialChoices;
+            webNotes.push('首次读到 ' + total + ' 个选项，已选 ' + selected + ' 个' +
+              (unknown ? '，状态未知 ' + unknown + ' 个' : '') + (partial ? '（部分页面）' : ''));
+          }
+          if (result.lastChoice) {
+            const { name: option, status, checked } = result.lastChoice;
+            const outcome = checked == null ? '未核实选中状态' : checked ? '回读已选中' : '回读未选中';
+            const action = status === 'already_selected' ? '已选，跳过' : status === 'unchanged_choice' ? '未生效，跳过重复点击' : '点击';
+            webNotes.push(action + '「' + clean(option).slice(0, 38) + '」 · ' + outcome);
+          }
+          if (result.find) {
+            webNotes.push((result.find.repeated ? '重复查找，' : '') + '匹配 ' + result.find.matches +
+              ' 项' + (result.find.partial ? '（部分内容）' : ''));
+          }
+          if (result.status === 'skipped' && name === 'scroll') webNotes.push('已跳过重复滚动');
           menuEvidence = undefined;
           if (result.contextMenu || name === 'rightClick') {
             const menu = result.contextMenu;
@@ -425,6 +457,7 @@ export class CodeMode {
       { name: 'reuse', spread: true, execute: ([id, args], ctx) => reuse(id, args, ctx) },
     ];
     if (this.browser) {
+      if (!this.delegation?.readOnly) globals.push({ name: 'web.choose', execute: (ref, ctx) => act('choose', ref, ctx.signal) });
       for (const name of web) {
         if (name === 'click' || name === 'rightClick') {
           globals.push({ name: 'web.' + name, spread: true, execute: (args, ctx) => {
@@ -499,7 +532,8 @@ export class CodeMode {
       if (res.value !== undefined) parts.push(encode(res.value));
       if (!parts.length && menuEvidence) parts.push(encode(menuEvidence));
       // 脚本只发出了导航时，也要把落地页的画面和文字带回本轮。回读失败绝不重发写操作。
-      if (this.browser?.transition && ['go', 'click', 'type'].includes(trace.at(-1)) && !failed) {
+      if (!failed && ((this.browser?.transition && ['go', 'click', 'type'].includes(trace.at(-1))) ||
+          (this.browser?.progress.scroll && trace.at(-1) === 'scroll'))) {
         try {
           const page = await act('read', { shot: true }, signal);
           parts.push('操作后回读 ' + encode(page));
@@ -520,8 +554,9 @@ export class CodeMode {
     const text = clip(clean(parts.join('\n') || (calls.length ? '已调用 ' + calls.join(', ') : '脚本没有返回值。')), 16000);
     const details = { calls, elapsed: Date.now() - start, images: images.length, failed: !res.ok || failed,
       ...(scanned && { scanned }), ...(reviewScreen && { reviewScreen }) };
+    const message = [menuMessage, ...webNotes].filter(Boolean).join(' · ').slice(0, 320);
     this.emit?.({ type: 'observed', number, ...details, ...(this.webWindow && { operations, pageTitle, pageHost }),
-      ...(menuMessage && { message: menuMessage }),
+      ...(message && { message }),
       preview: this.webWindow && this.checkpoint ? undefined : images.at(-1)?.data });
     this.recent.push(details);
     if (this.recent.length > 6) this.recent.shift();
