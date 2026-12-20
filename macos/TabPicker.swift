@@ -3,6 +3,7 @@ import SwiftUI
 // 选择器不用模型配置。关闭后只保留用户明确选择的标签页。
 struct TabPicker: View {
     @ObservedObject var app: Workspace
+    let job: AgentJob?
     @LocalState private var tabs = [WebTab]()
     @LocalState private var picks = [WebTab]()
     @LocalState private var query = ""
@@ -10,7 +11,7 @@ struct TabPicker: View {
     @LocalState private var issue: String?
     @LocalState private var selectionChanged = false
     private var resuming: Run? {
-        guard app.panel != .agentTabs, let run = app.viewing, run.canReselect else { return nil }
+        guard job == nil, let run = app.viewing, run.canReselect else { return nil }
         return run
     }
 
@@ -23,6 +24,7 @@ struct TabPicker: View {
 
     private func refresh() {
         guard pipe == nil else { return }
+        if let job, app.agents.review !== job { return }
         issue = nil
         let engine = EnginePipe()
         pipe = engine
@@ -78,6 +80,17 @@ struct TabPicker: View {
             if order[tab.window_id] == nil { order[tab.window_id] = order.count + 1 }
         }
         VStack(alignment: .leading, spacing: 12) {
+            if let job {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(verbatim: app.pairedName(job.caller) ?? job.client + "（自报名称）").lineLimit(1)
+                        Spacer()
+                        Text(job.readOnly ? "只读" : "允许操作 · 可能修改数据")
+                            .foregroundStyle(job.readOnly ? Color.brand : Color.orange)
+                    }.font(.headline)
+                    Text(verbatim: job.draft.trimmed).lineLimit(2).help(job.draft.trimmed)
+                }
+            }
             HStack(spacing: 9) {
                 TextField("搜索标签标题或站点", text: $query)
                     .textFieldStyle(.roundedBorder).disabled(tabs.isEmpty)
@@ -109,11 +122,13 @@ struct TabPicker: View {
                 Text("已选 \(picks.count) 个").foregroundStyle(.secondary)
                 if selectionChanged { Text("部分标签已变化，请核对选择。").font(.caption).foregroundStyle(.orange) }
                 Spacer()
-                Button(app.panel == .agentTabs ? "确认并开始任务" : resuming == nil ? "使用所选标签页" : "从所选页面继续") {
-                    if app.panel == .agentTabs, let job = app.agents.review {
+                Button(job != nil ? "使用所选页面开始" : resuming == nil ? "使用所选标签页" : "从所选页面继续") {
+                    if let job {
+                        guard app.panel == .agentTabs(job.id) else { return }
                         app.agents.approve(job, tabs: picks)
                         return
                     }
+                    guard app.panel == .tabs else { return }
                     let prior = resuming
                     app.panel = nil
                     if let prior { app.resume(prior, tabs: picks) }
@@ -121,7 +136,7 @@ struct TabPicker: View {
                 }.keyboardShortcut(.defaultAction).disabled(picks.isEmpty || pipe != nil || issue != nil)
             }
         }
-        .onAppear { picks = app.panel == .tabs && resuming == nil ? app.draft.tabs : []; refresh() }
+        .onAppear { picks = job == nil && app.panel == .tabs && resuming == nil ? app.draft.tabs : []; refresh() }
         .onDisappear { pipe?.stop(); pipe = nil }
     }
 }

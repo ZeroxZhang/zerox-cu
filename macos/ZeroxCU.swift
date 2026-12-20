@@ -85,6 +85,7 @@ struct MainWindow: View {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        PairingClipboard.clear()
         app.agents.shutdown()
         transport.stop()
     }

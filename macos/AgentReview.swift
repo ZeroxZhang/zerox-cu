@@ -40,7 +40,7 @@ struct AgentReview: View {
             HStack {
                 Text(String(job.id.prefix(8))).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
                 Spacer()
-                Button("拒绝") { app.agents.cancel(job) }
+                Button("拒绝") { if app.agents.review === job { app.agents.cancel(job) } }
                 Button(job.needsTabs ? "选择标签页…" : "允许本次任务") { app.agents.approve(job) }
                     .buttonStyle(.borderedProminent)
             }

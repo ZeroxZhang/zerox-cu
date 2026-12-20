@@ -4,6 +4,12 @@ import { httpUrl } from './web-start.mjs';
 
 export class TransitionError extends Error {}
 export class PageChangedError extends TransitionError {}
+export class PageUnavailableError extends TransitionError {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
 class LockedError extends Error {}
 
 export const mainWindows = (rows, pid) => (rows || []).filter(w => w.pid === pid && w.layer === 0 && w.window_id != null &&
@@ -36,12 +42,13 @@ export function selectedTab(state, tabs = tabsOf(state)) {
   return active.length === 1 ? tabs.indexOf(active[0]) : -1;
 }
 export const pageOf = state => {
-  const roots = state.elements.filter(x => x.role === 'AXWebArea' && /^https?:\/\//i.test(x.url) && x.frame?.w > 40 && x.frame?.h > 40);
+  // 错误页和空白页仍可能带有上一个文档的 HTTP 子树。先确定最外层视口，再检查它自己的协议。
+  const roots = state.elements.filter(x => x.role === 'AXWebArea' && !/^devtools:\/\//i.test(x.url) && x.frame?.w > 40 && x.frame?.h > 40);
   if (!roots.length) return;
   const depth = Math.min(...roots.map(y => y.depth ?? 0));
   const top = roots.filter(x => (x.depth ?? 0) === depth);
   if (top.length !== 1) throw new TransitionError('窗口中有多个网页区域，无法唯一确定任务页面。');
-  return top[0];
+  return /^https?:\/\//i.test(top[0].url) ? top[0] : undefined;
 };
 export const label = x => String(x.label || x.title || x.description || (x.role === 'AXStaticText' ? x.value : '') || '').replace(/\s+/g, ' ').trim();
 

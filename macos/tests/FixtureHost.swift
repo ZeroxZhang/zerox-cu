@@ -9,7 +9,13 @@ import AppKit
         guard CommandLine.arguments.dropFirst().first == "--fixture", isatty(STDIN_FILENO) == 0 else { exit(2) }
         let gui = NSApplication.shared
         gui.setActivationPolicy(.accessory)
-        let app = Workspace()
+        // 临时偏好只保存验收连接的摘要，配对与执行走正式路径，不模拟点击批准。
+        let suite = "zerox-cu-fixture." + UUID().uuidString
+        guard let settings = UserDefaults(suiteName: suite),
+              let fingerprint = AgentCaller("fixture", pairing: ProcessInfo.processInfo.environment["ZEROX_CU_TEST_PAIRING"]).fingerprint else { exit(2) }
+        defer { settings.removePersistentDomain(forName: suite) }
+        let app = Workspace(agentDefaults: settings)
+        app.agentPairings = ["Fixture": fingerprint]
         let fixture = Process()
         #if SIMULATED_DRIVER
         // 此分支的测试包只含内存模拟器，没有真实驱动或测试窗口。
@@ -42,10 +48,7 @@ import AppKit
                       (args["context"] as? [String: String])?["marker"] == marker else { return AgentError.invalid.result }
             }
             let response = app.agents.handle(request)
-            if tool == .run, submitted == nil, let job = app.agents.review, response["taskId"] as? String == job.id {
-                submitted = job.id
-                app.agents.approve(job)
-            }
+            if tool == .run, submitted == nil { submitted = response["taskId"] as? String }
             return response
         }
         app.loadKey()

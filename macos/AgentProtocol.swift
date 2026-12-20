@@ -1,4 +1,25 @@
 import Foundation
+import CryptoKit
+
+// 配对码只来自 stdio 启动环境，不是 MCP 参数。App 只保留摘要，客户端名称不授予权限。
+struct AgentCaller: Equatable {
+    let name: String
+    let fingerprint: String?
+
+    init(_ name: String, pairing: String?) {
+        self.name = name
+        if let pairing, pairing.utf8.count == 73,
+           pairing.range(of: #"^zcu_pair_[0-9a-f]{64}$"#, options: .regularExpression) != nil {
+            fingerprint = SHA256.hash(data: Data(pairing.utf8)).map { String(format: "%02x", $0) }.joined()
+        } else { fingerprint = nil }
+    }
+
+    static func newPairing() -> String {
+        var random = SystemRandomNumberGenerator()
+        let bytes = (0..<32).map { _ in UInt8.random(in: .min ... .max, using: &random) }
+        return "zcu_pair_" + bytes.map { String(format: "%02x", $0) }.joined()
+    }
+}
 
 typealias AgentObject = [String: Any]
 
@@ -26,9 +47,9 @@ enum AgentTool: String, CaseIterable {
 
     private var help: String {
         switch self {
-        case .status: return "Only when the user explicitly requests zerox-cu. Check this Mac app, permissions and selected model. Get a fresh single-use requestId for run or continue."
-        case .run: return "Delegate a complete macOS task to zerox-cu using its model. Only when explicitly requested. Requires local approval. Return taskId immediately, then use get_task. Never resend under a new ID after a timeout."
-        case .get: return "Get progress, verification, modelUsed and structured result. Wait up to waitSeconds. While queued/running keep polling this same taskId. For needs_approval ask the user to review the Mac app."
+        case .status: return "Only when the user explicitly requests zerox-cu. Check this Mac app, approvalMode, permissions and configured model. Get a fresh single-use requestId for run or continue. Never request pairing codes."
+        case .run: return "Delegate an explicitly requested macOS task using the app model. Paired connections start automatically. Include a web URL unless the user wants to pick existing tabs. Keep taskId, then use get_task. Never resend under a new ID after a timeout."
+        case .get: return "Get progress, verification, modelUsed and structured result. While queued/running keep polling this same taskId. For needs_approval relay the app message. Code select_tabs requires the user's tab selection. Never approve on their behalf."
         case .resume: return "Continue a task with canContinue true using the same session, access and model. Supply its taskId and a fresh requestId from status. Do not repeat uncertain writes."
         case .cancel: return "Explicitly stop a queued or running task. Cancelling an RPC only stops waiting. Earlier actions are not undone. Check whether the final state is uncertain."
         case .artifact: return "Read a verified in-memory JSON result or verification record by taskId and artifactId. Never accepts a path."
@@ -77,6 +98,7 @@ enum AgentTool: String, CaseIterable {
         let input: AgentObject = ["type": "object", "properties": properties, "required": required, "additionalProperties": false]
         let output: AgentObject = ["type": "object", "required": ["status"], "additionalProperties": true,
             "properties": ["status": ["type": "string"], "requestId": ["type": "string"],
+                           "code": ["type": "string"], "approvalMode": ["type": "string", "enum": ["manual", "automatic"]],
                            "taskId": ["type": "string"], "sessionId": ["type": "string"],
                            "summary": ["type": "string"], "result": ["type": "object"],
                            "verification": ["type": "object"], "modelUsed": ["type": "object"]]]
@@ -109,7 +131,7 @@ enum AgentTool: String, CaseIterable {
         }
         if submits {
             let text = String(decoding: encoded, as: UTF8.self)
-            guard text.range(of: #"(?i)(?<![a-z0-9])sk-[\w-]{8,}|Bearer\s+\S+|(?:api[-_]?key|authorization)["']?\s*[:=]"#, options: .regularExpression) == nil else {
+            guard text.range(of: #"(?i)zcu_pair_[0-9a-f]{64}|(?<![a-z0-9])sk-[\w-]{8,}|Bearer\s+\S+|(?:api[-_]?key|authorization)["']?\s*[:=]"#, options: .regularExpression) == nil else {
                 throw AgentError("sensitive_input", "请移除密钥、令牌或认证参数。")
             }
         }
@@ -150,7 +172,7 @@ enum AgentTool: String, CaseIterable {
         if let object = value as? AgentObject {
             for (key, item) in object {
                 guard key.utf16.count <= 120,
-                      key.range(of: #"(?i)^(__proto__|constructor|prototype|api[_-]?key|access[_-]?token|authorization|password|cookie|secret|base[_-]?url|profile|provider|model|tools|systemPrompt|script)$"#,
+                      key.range(of: #"(?i)^(__proto__|constructor|prototype|zerox_cu_pairing|api[_-]?key|access[_-]?token|authorization|password|cookie|secret|base[_-]?url|profile|provider|model|tools|systemPrompt|script)$"#,
                                 options: .regularExpression) == nil else { throw AgentError.invalid }
                 try checkContext(item, depth: depth + 1)
             }

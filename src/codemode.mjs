@@ -3,8 +3,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { isRead, ActionQueue, retryRead } from './queue.mjs';
 import { Browser, clickMethod, waitWindow } from './browser.mjs';
-import { WebWindow } from './window-web.mjs';
-import { PageChangedError } from './web-tabs.mjs';
+import { WebWindow, RefreshPageError } from './window-web.mjs';
+import { PageChangedError, PageUnavailableError } from './web-tabs.mjs';
 import { defaultBrowser, browserLaunch } from './system.mjs';
 import { Screen, screenMethods } from './screen.mjs';
 import { clean } from './model.mjs';
@@ -135,6 +135,7 @@ export class CodeMode {
     this.log(number + ' run_script' + (this.verbose ? ' ' + clean(JSON.stringify({ script })) : ''));
     let count = 0;
     let failed = false;
+    let refreshedPage = false;
     const allowed = this.browser ? [] : native.filter(n => this.driver.catalog.has(n) &&
       (!this.delegation?.readOnly || ['list_windows', 'list_apps', 'get_window_state', 'get_guide'].includes(n)));
 
@@ -274,6 +275,9 @@ export class CodeMode {
         if (checking && !['open', 'read', 'tabs'].includes(name)) throw new Error('继续任务的首轮仅核对当前页面，请先返回回读结果。');
         // 同一个浏览器窗口的读写必须串行，旧的 AX token 会在下一次读取时失效。
         const job = this.webLock.then(async () => {
+          if (refreshedPage && !['open', 'read', 'tabs'].includes(name)) {
+            throw new Error('网页已更新，本轮剩余操作未发送。核对新快照后再用下一段脚本操作。');
+          }
           if (this.browser.transition && !['open', 'read', 'tabs', 'selectTab'].includes(name)) {
             throw new Error('上次操作尚未核实，请先 web.read() 核对结果。');
           }
@@ -282,13 +286,20 @@ export class CodeMode {
           const isSearch = name === 'open' && !this.browser.url && !this.browser.attached && typeof arg?.search === 'string';
           // 只向模型交付稳定读取的最后一帧。导航过程中遇到错误时，早先的画面不能作为成功证明。
           let snapshot;
-          const capture = (frame, lease, title) => { snapshot = { frame, lease, title }; };
+          const capture = (frame, lease, title, stamp) => { snapshot = { frame, lease, title, stamp }; };
           const invoke = (method, params) => this.webWindow.perform(method, params, call, subSignal, capture);
           const commit = () => {
             if (!snapshot) return;
-            const { frame, lease, title } = snapshot;
+            const { frame, lease, title, stamp } = snapshot;
             snapshot = undefined;
-            this.webWindow.commitRead(lease);
+            const prior = this.webWindow.lease;
+            if (prior && (prior.href !== lease.href || prior.pid !== lease.pid ||
+                prior.window_id !== lease.window_id || prior.tab !== lease.tab)) {
+              frames.clear();
+              menuEvidence = menuMessage = undefined;
+              refreshedPage = true;
+            }
+            this.webWindow.commitRead(lease, stamp);
             this.browser.target = this.webWindow.target();
             this.observed = true;
             this.pendingVerification = this.uncertainWrite = false;
@@ -307,7 +318,22 @@ export class CodeMode {
           operations.push(isResume ? 'resume' : isPick ? 'attach' : isSearch ? 'search' : name === 'read' && arg?.query ? 'find' :
             name === 'open' && this.browser.started ? 'read' : name);
           if (name === 'read' && this.webWindow.following) arg = { ...arg, shot: true };
-          const result = await this.browser.invoke(name, arg, invoke, subSignal);
+          let result;
+          try {
+            result = await this.browser.invoke(name, arg, invoke, subSignal);
+          } catch (error) {
+            if (!(error instanceof RefreshPageError)) throw error;
+            // 新画面在脚本返回后才会交给模型。即使脚本捕获错误，也不能让排队中的旧坐标落在新页面上。
+            refreshedPage = true;
+            operations.push('read');
+            const page = await this.browser.read({ shot: true }, invoke, subSignal);
+            commit();
+            if (name === 'read') return { ...page, notice: '网页已更新，原范围或分页已失效。已从新页面开头重新读取。' };
+            if (name === 'tabs') return this.browser.invoke(name, arg, invoke, subSignal);
+            failed = true;
+            throw new Error('网页在操作前更新，本次操作未发送。已回读新页面，请按新内容重新定位，勿复用旧引用或坐标。\n' +
+              clip(encode(page), 6000));
+          }
           commit();
           menuEvidence = undefined;
           if (result.contextMenu || name === 'rightClick') {
@@ -323,9 +349,10 @@ export class CodeMode {
           }
           return result;
         }).catch(error => {
-          if (error instanceof PageChangedError) {
+          if (error instanceof PageChangedError || error instanceof PageUnavailableError) {
             this.blocked = error.message;
-            if (!this.webWindow.isolated) this.checkpoint?.({ number, needsSelection: true });
+            this.checkpoint?.({ number, webIssue: error.code ?? 'page_changed',
+              ...(!this.webWindow.isolated && { needsSelection: true }) });
           }
           throw error;
         });

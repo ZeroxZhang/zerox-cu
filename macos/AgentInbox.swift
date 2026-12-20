@@ -2,7 +2,7 @@ import AppKit
 
 // 仅在主线程处理请求。任务 ID 由本次打开的 App 签发，既是查询凭据，也是超时重试时的去重依据。
 private struct Ticket {
-    let client: String
+    let caller: AgentCaller
     let profile: ModelSettings
     let reasoning: Reasoning
     let expires = Date().addingTimeInterval(600)
@@ -14,7 +14,8 @@ private struct Ticket {
 
 final class AgentJob {
     let id: String
-    let client: String
+    let caller: AgentCaller
+    var client: String { caller.name }
     let profile: ModelSettings
     let reasoning: Reasoning
     let signature: Data
@@ -27,6 +28,7 @@ final class AgentJob {
     var run: Run?
     var status = "queued"
     var message: String?
+    var selectingTabs = false
     var successor: String?
     var readOnly: Bool { delegation["readOnly"] as? Bool ?? true }
     var needsTabs: Bool { priorID == nil && draft.mode == .web && draft.url.isEmpty }
@@ -39,7 +41,7 @@ final class AgentJob {
         self.id = id
         self.profile = ticket.profile
         self.reasoning = ticket.reasoning
-        self.client = ticket.client
+        self.caller = ticket.caller
         self.signature = signature
         self.priorID = prior?.id
         self.priorTask = prior?.draft.trimmed
@@ -87,7 +89,10 @@ final class AgentJob {
     func snapshot() -> AgentObject {
         var obj: AgentObject = ["status": status, "taskId": id, "sessionId": session.uuidString, "canContinue": canContinue]
         obj["message"] = message
-        if status == "needs_approval" { obj["message"] = "请在 zerox-cu App 中查看并确认这项任务。" }
+        if status == "needs_approval" {
+            obj["code"] = selectingTabs ? "select_tabs" : "review_task"
+            obj["message"] = selectingTabs ? "请在 zerox-cu 中选择要使用的已打开标签页。" : "请在 zerox-cu App 中查看并确认这项任务。"
+        }
         guard let run else { return obj }
         obj["progress"] = ["steps": run.steps, "calls": run.totalCalls, "phase": run.state.live ? run.phase : run.outcomeLabel]
         if var model = run.modelUsed {
@@ -95,6 +100,7 @@ final class AgentJob {
             obj["modelUsed"] = model
         }
         obj["pendingVerification"] = run.pending
+        if let code = run.webIssue { obj["code"] = code }
         if run.cleanupWarning {
             obj["warnings"] = ["未能确认专用驱动已退出，请检查任务记录，不要重复提交。"]
         }
@@ -140,10 +146,11 @@ final class AgentInbox {
         return app.requiredIssue
     }
 
-    private func status(_ client: String) -> AgentObject {
+    private func status(_ caller: AgentCaller) -> AgentObject {
         let config = ["provider": app.model.provider.rawValue, "model": app.model.model, "thinking": app.reasoning.rawValue]
         var obj: AgentObject = ["version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev",
             "configuredModel": config, "busy": app.isRunning, "queueLength": queue.count,
+            "approvalMode": app.pairedName(caller) == nil ? "manual" : "automatic",
             "accessibility": app.check?.accessibility ?? false, "recording": app.check?.recording ?? false,
             "driver": app.check?.driver ?? "", "modelTested": app.verified]
         if app.testing { obj["status"] = "checking" }
@@ -156,7 +163,7 @@ final class AgentInbox {
             tickets = tickets.filter { $0.value.expires > Date() }
             if tickets.count >= 256 { return AgentError("busy", "请稍后再获取任务 ID。").result }
             let id = UUID().uuidString
-            tickets[id] = Ticket(client: client, profile: app.model, reasoning: app.reasoning)
+            tickets[id] = Ticket(caller: caller, profile: app.model, reasoning: app.reasoning)
             obj["status"] = "ready"
             obj["requestId"] = id
         }
@@ -170,9 +177,10 @@ final class AgentInbox {
                   let args = request["arguments"] as? AgentObject else { throw AgentError.invalid }
             try tool.validate(args)
             guard !closing, app.agentEnabled else { throw AgentError("disabled", "请先在 zerox-cu 设置中允许 Agent 提交任务。") }
-            if tool == .status { return status(client) }
-            if tool.submits { return try submit(args, client).snapshot() }
-            guard let id = args["taskId"] as? String, let job = jobs[id], job.client == client else { throw AgentError.missing }
+            let caller = AgentCaller(client, pairing: request["pairing"] as? String)
+            if tool == .status { return status(caller) }
+            if tool.submits { return try submit(args, caller).snapshot() }
+            guard let id = args["taskId"] as? String, let job = jobs[id], job.caller == caller else { throw AgentError.missing }
             if tool == .cancel { cancel(job) }
             let result = job.snapshot()
             if tool == .artifact {
@@ -187,16 +195,16 @@ final class AgentInbox {
         catch { return AgentError.invalid.result }
     }
 
-    private func submit(_ args: AgentObject, _ client: String) throws -> AgentJob {
+    private func submit(_ args: AgentObject, _ caller: AgentCaller) throws -> AgentJob {
         guard let id = args["requestId"] as? String else { throw AgentError.invalid }
         let signature = try JSONSerialization.data(withJSONObject: args.filter { $0.key != "waitSeconds" }, options: .sortedKeys)
         if let old = jobs[id] {
-            guard old.client == client, old.signature == signature else {
+            guard old.caller == caller, old.signature == signature else {
                 throw AgentError("id_conflict", "该 ID 已经用于另一项请求，未重复执行。")
             }
             return old
         }
-        guard let ticket = tickets[id], ticket.client == client, ticket.expires > Date() else {
+        guard let ticket = tickets[id], ticket.caller == caller, ticket.expires > Date() else {
             throw AgentError("invalid_ticket", "请先调用 zerox_cu_status 获取本次打开期间的 requestId。如为重试，请先查询原任务。")
         }
         guard ticket.matches(app) else { throw AgentError("model_changed", "模型配置已改变，请重新核对。") }
@@ -205,7 +213,7 @@ final class AgentInbox {
         guard queue.count < 8 else { throw AgentError("busy", "任务队列已满。") }
         var prior: AgentJob?
         if let task = args["taskId"] as? String {
-            guard let parent = jobs[task], parent.client == client, parent.canContinue else { throw AgentError.missing }
+            guard let parent = jobs[task], parent.caller == caller, parent.canContinue else { throw AgentError.missing }
             guard parent.profile.request == app.model.request, parent.reasoning == app.reasoning else {
                 throw AgentError("model_changed", "继续任务前请切回原模型、服务地址和推理强度。")
             }
@@ -232,8 +240,13 @@ final class AgentInbox {
         }
         guard !screenLocked() else { return finishWaiting(job, "needs_input", lockedMessage) }
         review = job
+        // 到达队首时复核配对，撤销后排队中的任务也会恢复为逐次确认。
+        if app.pairedName(job.caller) != nil {
+            approve(job)
+            return
+        }
         job.status = "needs_approval"
-        app.panel = .agentReview
+        app.panel = .agentReview(job.id)
         NSApp?.requestUserAttention(.informationalRequest)
     }
 
@@ -243,13 +256,19 @@ final class AgentInbox {
             return finishWaiting(job, "failed", issue ?? "确认前配置已改变，未执行。")
         }
         guard !screenLocked() else { return finishWaiting(job, "needs_input", lockedMessage) }
-        if job.needsTabs && tabs.isEmpty { app.panel = .agentTabs; return }
+        if job.needsTabs && tabs.isEmpty {
+            job.status = "needs_approval"
+            job.selectingTabs = true
+            app.panel = .agentTabs(job.id)
+            NSApp?.requestUserAttention(.informationalRequest)
+            return
+        }
         var draft = job.draft
         if job.needsTabs { draft.useTabs(tabs) }
         let run = Run(draft, profile: app.model)
         run.thread = job.session
         run.delegation = job.delegation
-        run.agentClient = job.client
+        run.agentClient = app.pairedName(job.caller) ?? job.client
         if let id = job.priorID {
             guard let parent = jobs[id]?.run, let answer = parent.answer, parent.state == .success else {
                 return finishWaiting(job, "failed", "原任务已不可用，未继续。")
@@ -294,7 +313,18 @@ final class AgentInbox {
 
     func finished(_ run: Run) {
         guard let job = jobs.values.first(where: { $0.run === run }) else { pump(); return }
-        if run.pending {
+        // 只转发固定诊断，不把地址、标签标题或上游错误内容传给其他 Agent。
+        let webIssues = [
+            "browser_error_page": "浏览器显示加载错误页。请检查网址、网络或证书。",
+            "page_load_timeout": "等待网页加载超时，任务标签仍为空白页。请检查网址和网络。",
+            "page_unavailable": "未能读取浏览器的网页区域。请检查窗口是否正常显示、页面是否加载完成。",
+            "page_empty": "仅有网页标题和地址，未读到正文、控件或有效截图。请检查加载状态和录屏权限。",
+            "page_changed": "任务窗口、标签或页面地址已改变，无法核实原页面。请检查目标页面。"
+        ]
+        if let code = run.webIssue, let reason = webIssues[code] {
+            job.status = run.pending ? "uncertain" : "needs_input"
+            job.message = reason + (run.pending ? "有操作尚未核实，请检查原窗口，勿重复提交。" : "")
+        } else if run.pending {
             job.status = "uncertain"
             job.message = "已发出操作但未核实结果，请先检查界面。不要重复提交。"
         } else if run.state == .stopped {

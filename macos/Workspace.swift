@@ -50,9 +50,16 @@ struct Draft {
     }
 }
 
-enum Panel: String, Identifiable {
-    case environment, tools, preferences, model, tabs, agentReview, agentTabs
+enum Panel: Hashable, Identifiable {
+    case environment, tools, preferences, model, tabs
+    case agentReview(String), agentTabs(String)
     var id: Self { self }
+    var jobID: String? {
+        switch self {
+        case .agentReview(let id), .agentTabs(let id): return id
+        default: return nil
+        }
+    }
 }
 
 enum Reasoning: String, CaseIterable, Identifiable {
@@ -154,6 +161,7 @@ final class Run: ObservableObject, Identifiable {
     var agentClient: String?
     var delegation: AgentObject?
     private(set) var cleanupWarning = false
+    private(set) var webIssue: String?
     private(set) var modelUsed: [String: String]?
     private(set) var report: AgentObject?
     private(set) var reads = 0
@@ -218,6 +226,15 @@ final class Run: ObservableObject, Identifiable {
     }
 
     var outcomeLabel: String {
+        if state == .failed {
+            switch webIssue {
+            case "page_load_timeout": return "网页加载超时"
+            case "browser_error_page": return "浏览器加载失败"
+            case "page_unavailable", "page_empty": return "网页暂不可读"
+            case "page_changed": return "目标页面已变化"
+            default: break
+            }
+        }
         if pending && !state.live { return "待核实" }
         guard state == .success else { return state.label }
         switch report?["status"] as? String {
@@ -295,6 +312,7 @@ final class Run: ObservableObject, Identifiable {
             phase = "正在执行第 \(steps) 步"
         case "checkpoint":
             if event.cleanupWarning == true { cleanupWarning = true }
+            if let code = event.webIssue { webIssue = code }
             if let receipt = event.modelUsed { modelUsed = receipt }
             if let value = event.pending { pending = value }
             if let value = event.needsSelection { changedPage = value }
@@ -383,9 +401,18 @@ final class Workspace: ObservableObject {
     lazy var agents = AgentInbox(self)
     @Published var agentIssue: String?
     @Published var agentQueueCount = 0
-    @Published var agentEnabled = UserDefaults.standard.object(forKey: "agentEnabled") as? Bool ?? true {
+    private let agentDefaults: UserDefaults
+    @Published var agentPairings: [String: String] {
+        didSet { agentDefaults.set(agentPairings, forKey: "agentPairings") }
+    }
+
+    func pairedName(_ caller: AgentCaller) -> String? {
+        guard let fingerprint = caller.fingerprint else { return nil }
+        return agentPairings.first { $0.value == fingerprint }?.key
+    }
+    @Published var agentEnabled: Bool {
         didSet {
-            UserDefaults.standard.set(agentEnabled, forKey: "agentEnabled")
+            agentDefaults.set(agentEnabled, forKey: "agentEnabled")
             if !agentEnabled { agents.disable() }
         }
     }
@@ -414,7 +441,15 @@ final class Workspace: ObservableObject {
     private var pipe: EnginePipe?
     private var inspector: EnginePipe?
     var onIdle: (() -> Void)?
-    init(model: ModelSettings = ModelSettings.load()) { self.model = model }
+    init(model: ModelSettings = ModelSettings.load(), agentDefaults: UserDefaults? = nil) {
+        self.model = model
+        self.agentDefaults = agentDefaults ?? .standard
+        // 正式 App 只从自己的持久域读取授权，忽略启动参数和全局偏好中同名的键。
+        let saved = agentDefaults?.dictionaryRepresentation() ??
+            Bundle.main.bundleIdentifier.flatMap { UserDefaults.standard.persistentDomain(forName: $0) } ?? [:]
+        agentEnabled = saved["agentEnabled"] as? Bool ?? true
+        agentPairings = saved["agentPairings"] as? [String: String] ?? [:]
+    }
     var viewing: Run? { history.first { $0.id == selected } }
     var isRunning: Bool { active != nil }
     var requiredIssue: String? {

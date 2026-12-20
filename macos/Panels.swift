@@ -15,10 +15,15 @@ struct Inspector: View {
         case .agentTabs: return "为 Agent 选择标签页"
         }
     }
-    private var reviewing: Bool { page == .agentReview || page == .agentTabs }
+    private var reviewing: Bool { page.jobID != nil }
+    private var job: AgentJob? {
+        guard let id = page.jobID, let current = app.agents.review, current.id == id else { return nil }
+        return current
+    }
     private func dismiss() {
-        if reviewing, let job = app.agents.review { app.agents.cancel(job) }
-        else { app.panel = nil }
+        guard app.panel == page else { return }
+        if let job { app.agents.cancel(job) }
+        else if !reviewing { app.panel = nil }
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -34,7 +39,7 @@ struct Inspector: View {
                 Spacer()
                 if reviewing {
                     Text("本机 MCP").font(.caption).foregroundStyle(.secondary)
-                    if page == .agentTabs { Button("取消任务") { dismiss() } }
+                    if case .agentTabs = page { Button("取消任务") { dismiss() } }
                 } else { Button(page == .model || page == .tabs ? "取消" : "完成") { dismiss() } }
             }
             switch page {
@@ -42,9 +47,11 @@ struct Inspector: View {
             case .environment: diagnostics
             case .model: ModelPanel(app: app)
             case .tools: library
-            case .tabs, .agentTabs: TabPicker(app: app)
+            case .tabs: TabPicker(app: app, job: nil)
+            case .agentTabs:
+                if let job { TabPicker(app: app, job: job).id(job.id) }
             case .agentReview:
-                if let job = app.agents.review { AgentReview(app: app, job: job) }
+                if let job { AgentReview(app: app, job: job).id(job.id) }
             }
         }
         .frame(width: reviewing ? 530 : page == .environment || page == .model ? 520 : 475).padding(24)
@@ -90,10 +97,22 @@ struct Inspector: View {
                     Toggle("允许本机 Agent 提交任务", isOn: $app.agentEnabled).toggleStyle(.switch)
                         .disabled(app.agentIssue != nil)
                     Spacer()
-                    AgentConfigMenu()
+                    AgentConfigMenu(app: app)
                 }
-                Text(app.agentIssue ?? "每次委派都会显示任务、上下文和权限。确认后使用当前模型，结果只返回给持有任务 ID 的调用方。")
+                Text(app.agentIssue ?? "已配对的连接无需逐次确认，可按任务权限点击、输入和修改数据。免确认配置含私密配对码，只粘贴到本机个人配置。未配对的任务逐次确认。")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if !app.agentPairings.isEmpty {
+                    HStack {
+                        Text("免确认 · " + app.agentPairings.keys.sorted().joined(separator: "、"))
+                            .font(.callout).lineLimit(1).truncationMode(.tail)
+                        Spacer()
+                        Menu("撤销免确认") {
+                            ForEach(app.agentPairings.keys.sorted(), id: \.self) { key in
+                                Button(key) { app.agentPairings.removeValue(forKey: key) }
+                            }
+                        }.fixedSize()
+                    }
+                }
             }.panelStyle(12)
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "lock.open").foregroundStyle(Color.brand)

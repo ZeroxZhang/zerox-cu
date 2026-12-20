@@ -54,6 +54,7 @@ export function parse(argv) {
       if (!['codex', 'trae', 'antigravity', 'grok', 'deepseek'].includes(opts.client)) {
         throw new Error('请选择 codex、trae、antigravity、grok 或 deepseek。');
       }
+      if (rest[0] === '--pairing-template') { rest.shift(); opts.paired = true; }
     }
     if (rest.length === 0) return opts;
     if (rest.length === 2 && rest[0] === '--app' && isAbsolute(rest[1]) && rest[1].endsWith('.app')) {
@@ -136,15 +137,20 @@ export function findApp(explicit) {
 }
 
 // 只生成片段。客户端直接使用 App 的原生 stdio 入口，不依赖外部 Node 或 PATH。
-export function mcpConfig(client, command) {
+export function mcpConfig(client, command, paired = false) {
   if (!isAbsolute(command) || /[\u0000-\u001f\u007f]/.test(command)) throw new Error('无效的应用路径。');
   const server = { command, args: ['mcp'] };
+  // 只有 App 中主动复制免确认配置才会签发配对码，命令行只能生成占位符。
+  const value = '__ZEROX_CU_PAIRING__';
+  if (paired) server.env = { ZEROX_CU_PAIRING: value };
   const path = JSON.stringify(command);
-  if (client === 'codex') return '[mcp_servers.zerox_cu]\ncommand = ' + path + '\nargs = ["mcp"]';
+  if (client === 'codex') return '[mcp_servers.zerox_cu]\ncommand = ' + path + '\nargs = ["mcp"]' +
+    (paired ? '\nenv = { ZEROX_CU_PAIRING = "' + value + '" }' : '');
   // profile 的 cordis.patch.yml 需要 insert。裸 id 只更新已有插件，首次接入不会挂载。
   if (client === 'deepseek') return [
     '- insert:', '    - id: mcp-zerox-cu', "      name: '@deepseek-ai/dsh-mcp-client'", '      config:',
     '        serverName: zerox_cu', '        transport: stdio', '        command: ' + path, '        args: ["mcp"]',
+    ...(paired ? ['        env:', '          ZEROX_CU_PAIRING: "' + value + '"'] : []),
   ].join('\n');
   if (client === 'grok') server.type = 'stdio';
   else if (!['trae', 'antigravity'].includes(client)) throw new Error('未知客户端。');
@@ -154,7 +160,8 @@ export function mcpConfig(client, command) {
 async function runMCP(app) {
   const executable = findApp(app);
   const child = spawn(executable, ['mcp'], { stdio: 'inherit',
-    env: { HOME: homedir(), PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: process.env.LANG } });
+    env: { HOME: homedir(), PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: process.env.LANG,
+      ZEROX_CU_PAIRING: process.env.ZEROX_CU_PAIRING } });
   const stop = () => child.kill('SIGTERM');
   process.once('SIGTERM', stop);
   process.once('SIGINT', stop);
@@ -172,7 +179,7 @@ async function runMCP(app) {
 export async function main(argv) {
   const opts = parse(argv);
   if (opts.mode === 'mcp') return runMCP(opts.app);
-  if (opts.mode === 'mcp-config') return console.log(mcpConfig(opts.client, findApp(opts.app)));
+  if (opts.mode === 'mcp-config') return console.log(mcpConfig(opts.client, findApp(opts.app), opts.paired));
   if (opts.mode === 'version') return console.log('zerox-cu ' + pkg.version);
   if (opts.mode === 'help') return console.log(help);
   const controller = new AbortController();

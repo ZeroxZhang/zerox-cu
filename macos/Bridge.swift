@@ -88,6 +88,7 @@ struct Event: Decodable {
     var tabs: [WebTab]?
     var pending: Bool?
     var needsSelection: Bool?
+    var webIssue: String?
     var cleanupWarning: Bool?
     var modelUsed: [String: String]?
     var reportJSON: String?

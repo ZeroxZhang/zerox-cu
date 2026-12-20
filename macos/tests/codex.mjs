@@ -1,14 +1,15 @@
 // 使用本机 Codex app-server 的真实 MCP 客户端。默认只做发现和状态检查。
-// --live 需要在 App 中确认，使用 App 的模型和测试窗口，可能产生 API 费用。
+// --live 使用 App 的模型和测试窗口，可能产生 API 费用。--automatic 断言配对后全程不弹确认框。
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import pkg from '../../package.json' with { type: 'json' };
+import { mcpConfig } from '../../bin/zerox-cu.mjs';
 
 const app = resolve(process.argv[2]);
 const registered = process.argv.includes('--registered');
@@ -21,20 +22,23 @@ if (registered) {
   assert.deepEqual(entry.transport.args, ['mcp']);
 }
 const home = mkdtempSync(join(tmpdir(), 'zerox-cu-codex-'));
-const overrides = registered ? [] : ['-c', 'mcp_servers.zerox_cu.command=' + JSON.stringify(command),
-  '-c', 'mcp_servers.zerox_cu.args=["mcp"]'];
-const child = spawn('codex', ['app-server', ...overrides], {
+const virtual = process.argv.includes('--virtual');
+const isolated = virtual || process.argv.includes('--fixture');
+const pairing = isolated ? 'zcu_pair_' + randomBytes(32).toString('hex') : '';
+if (!registered) {
+  const config = mcpConfig('codex', command, isolated).replace('__ZEROX_CU_PAIRING__', pairing);
+  writeFileSync(join(home, 'config.toml'), config + '\n', { mode: 0o600 });
+}
+const child = spawn('codex', ['app-server'], {
   env: registered ? process.env : { ...process.env, CODEX_HOME: home }, cwd: home, stdio: ['pipe', 'pipe', 'pipe'],
 });
 const requests = new Map();
 let number = 0;
 let threadId;
-const virtual = process.argv.includes('--virtual');
-const isolated = virtual || process.argv.includes('--fixture');
 let fixture, rows, target, marker;
 async function startHost() {
   const env = Object.fromEntries(['HOME', 'PATH', 'TMPDIR', 'USER', 'LOGNAME', 'LANG'].filter(k => process.env[k]).map(k => [k,process.env[k]]));
-  fixture = spawn(command, ['--fixture'], { stdio: ['pipe', 'pipe', 'inherit'], env });
+  fixture = spawn(command, ['--fixture'], { stdio: ['pipe', 'pipe', 'inherit'], env: { ...env, ZEROX_CU_TEST_PAIRING: pairing } });
   rows = createInterface({ input: fixture.stdout })[Symbol.asyncIterator]();
   ({ target, marker } = JSON.parse((await rows.next()).value));
   assert.match(marker, /^QA-[0-9a-f]{8}$/);
@@ -107,13 +111,14 @@ async function live(info) {
   let job = await call('run', args);
   const id = job.taskId;
   assert.equal(id, info.requestId);
-  console.log('仅测试窗口', target, isolated ? '仅限此测试包' : '请在 App 确认', id.slice(0, 8));
+  console.log('仅测试窗口', target, isolated ? '仅限此测试包' : info.approvalMode, id.slice(0, 8));
   try {
     assert.equal((await call('run', args)).taskId, id);
     assert.equal((await call('run', { ...args, task: '重复请求应被拒绝' }, true)).code, 'id_conflict');
     const deadline = Date.now() + 480000;
     let last;
     while (['needs_approval', 'queued', 'running', 'stopping'].includes(job.status)) {
+      if (isolated || process.argv.includes('--automatic')) assert.notEqual(job.status, 'needs_approval');
       if (last !== job.status) console.log(job.status);
       last = job.status;
       assert.ok(Date.now() < deadline, '超出验收等待时间');
@@ -165,7 +170,8 @@ try {
   assert.equal(Object.keys(server?.tools || {}).length, 6, 'Codex 没有发现全部工具');
   console.log(userAgent.split(' ')[0], '已连接', server.name, Object.keys(server.tools).length, '个工具');
   const info = await ready();
-  console.log('App', info.version, info.configuredModel, info.driver);
+  console.log('App', info.version, info.configuredModel, info.driver, info.approvalMode);
+  if (isolated || process.argv.includes('--automatic')) assert.equal(info.approvalMode, 'automatic');
   const bad = await call('run', { requestId: info.requestId ?? randomUUID(), mode: 'desktop', task: '禁止执行', provider: 'custom' }, true);
   assert.equal(bad.code, 'invalid_arguments');
   if (isolated || process.argv.includes('--live')) await live(info);

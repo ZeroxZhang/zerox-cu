@@ -16,8 +16,8 @@ function safeData(value, depth = 0) {
   if (typeof value === 'string') return value.length <= 12000 && clean(value) === value;
   if (!value || typeof value !== 'object') return true;
   return Object.entries(value).every(([k, v]) =>
-    !/^(?:__proto__|constructor|prototype|api[_-]?key|access[_-]?token|authorization|password|cookie|secret|base[_-]?url|profile|provider|model|tools|systemPrompt|script)$/i.test(k) &&
-    k.length <= 120 && safeData(v, depth + 1));
+    !/^(?:__proto__|constructor|prototype|zerox_cu_pairing|api[_-]?key|access[_-]?token|authorization|password|cookie|secret|base[_-]?url|profile|provider|model|tools|systemPrompt|script)$/i.test(k) &&
+    k.length <= 120 && clean(k) === k && safeData(v, depth + 1));
 }
 
 export function readDelegation(value, opts) {

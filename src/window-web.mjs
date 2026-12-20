@@ -5,12 +5,70 @@ import { backgroundBundle, backgroundTitle, openBackgroundWindow } from './backg
 import { chromeWindow } from './input.mjs';
 import { ContextMenu, pageMenuItems, popupMenus } from './web-menu.mjs';
 import { mainWindows, browserControls, tabsOf, selectedTab, pageOf, label, tabTitle, windowTabs,
-  readTabStrip, selectExisting, validateTabs, digest, TransitionError, PageChangedError } from './web-tabs.mjs';
+  readTabStrip, selectExisting, validateTabs, digest, TransitionError, PageChangedError, PageUnavailableError } from './web-tabs.mjs';
 
 const wait = (ms, signal) => delay(ms, undefined, { signal });
 const pause = (signal, ms = 170) => wait(ms, signal);
 const sameSite = (a, b) => new URL(a).hostname.replace(/^www\./, '') === new URL(b).hostname.replace(/^www\./, '');
 const stripKey = titles => digest(JSON.stringify(titles));
+const pageLoadTimeout = 20000;
+const routeLifetime = 60000;
+
+// 区分网页尚未交给辅助功能、浏览器错误页和窗口归属变化，不把地址栏内容当成网页。
+function unavailable(state) {
+  const areas = state.elements.filter(x => x.role === 'AXWebArea');
+  if (areas.some(x => /^(?:chrome-error:|about:(?:neterror|certerror)|webkit-error:)/i.test(x.url))) {
+    return new PageUnavailableError('browser_error_page', '浏览器显示加载错误页，请检查网址、网络或证书。');
+  }
+  if (areas.some(x => /^(?:about:blank|chrome:\/\/newtab)/i.test(x.url))) {
+    return new PageUnavailableError('page_load_timeout', '任务标签仍停留在空白页，请检查网址和网络连接。');
+  }
+  return new PageUnavailableError('page_unavailable', !areas.length ?
+    '浏览器尚未提供可读取的网页区域，请检查任务窗口是否正常显示、网页是否加载完成。' :
+    '任务窗口没有可核实的 HTTP(S) 网页或网页区域不可见，请检查地址和窗口。');
+}
+
+// 仅在发出动作之前抛出。调用方先回读新页面，不能使用原来的引用、表单内容或坐标重放动作。
+export class RefreshPageError extends Error {}
+
+// 同源筛选、锚点和商品选配可能在首屏稳定后再次改址。不同栏目或只同域名不足以确认。
+function relatedAddress(route, to) {
+  const a = new URL(route.href), b = new URL(to);
+  if (a.origin !== b.origin) return false;
+  if (a.pathname === b.pathname) return true;
+  if (!route.interacted) return false;
+  const parts = s => s.pathname.split('/').filter(Boolean);
+  const left = parts(a), right = parts(b);
+  // 允许在同一条具体路径上增减选项，或在至少三级相同的目录下更换最后一段。
+  const count = Math.min(left.length, right.length);
+  if (count >= 2 && Math.abs(left.length - right.length) <= 1 && left.slice(0, count).every((part, i) => part === right[i])) return true;
+  // 不把同模板的不同记录编号视作商品选项。跨同级路径需要稳定的正文标题。
+  return !!route.stamp.heading && count >= 4 && left.length === right.length &&
+    left.slice(0, -1).every((part, i) => part === right[i]);
+}
+
+function pageStamp(root, tabs, nodes) {
+  const title = label(root);
+  if (!title) return;
+  // 仅保存少量本地摘要，避免依靠相同标题接入不同内容。动态文字和控件编号不参与比较。
+  const heading = nodes.find(x => x.role === 'AXHeading' && label(x));
+  const text = !heading && nodes.find(x => x.role === 'AXStaticText' && label(x));
+  const controls = nodes.filter(x => x.role !== 'AXLink' && actionable.has(x.role) && label(x))
+    .slice(0, 48).map(fingerprint);
+  return {
+    key: digest(JSON.stringify([title, root.automation_id, tabs.map(tabTitle)])),
+    heading: heading && digest(fingerprint(heading)),
+    text: text ? digest(fingerprint(text)) : undefined,
+    controls: controls.length ? digest(JSON.stringify(controls)) : undefined,
+  };
+}
+
+function matchesPage(old, current) {
+  if (!old || !current || old.key !== current.key) return false;
+  // 公共导航链接不能证明是同一条记录。优先对照正文标题，缺少标题时要求非链接控件组完全一致。
+  if (old.heading || current.heading) return !!old.heading && old.heading === current.heading;
+  return !!old.controls && old.controls === current.controls && old.text === current.text;
+}
 
 // 只接收操作后唯一新增且已激活的标签。去掉它应能还原原标签栏，不能把原有的其他标签接入任务。
 function isChildTab(action, tabs, active) {
@@ -52,9 +110,8 @@ export function contentOf(state, page) {
   return nodes;
 }
 
-export function describePage(state, page, options, generation) {
+export function describePage(state, page, options, generation, nodes = contentOf(state, page)) {
   const area = page.frame;
-  const nodes = contentOf(state, page);
   const needles = String(options.query || '').toLowerCase().split('|').filter(Boolean);
   const visible = node => {
     const f = node.frame;
@@ -295,7 +352,8 @@ export class WebWindow {
   // 只在任务自己的点击、提交之后开启跟踪。标签标题只在适配器内比较，不进入日志、模型或续跑数据。
   follow(strip, link) {
     const titles = tabsOf(strip).map(tabTitle);
-    this.navigation = { until: Date.now() + 15000, tab: this.tab, count: this.tabCount,
+    this.route = undefined;
+    this.navigation = { until: Date.now() + 15000, routeUntil: Date.now() + routeLifetime, tab: this.tab, count: this.tabCount,
       strip: titles.length ? stripKey(titles) : undefined, link: /^https?:\/\//i.test(link) ? link : undefined };
   }
 
@@ -342,8 +400,8 @@ export class WebWindow {
     return true;
   }
 
-  validate(strip, root, reading = false) {
-    if (!root) throw new TransitionError('当前没有可核实的 HTTP 网页。请先等待页面加载。');
+  validate(strip, root, reading = false, state = strip) {
+    if (!root) throw unavailable(strip);
     const href = httpUrl(root.url);
     const tabs = tabsOf(strip), tab = selectedTab(strip, tabs), tabCount = Math.max(1, tabs.length);
     if (tab < 0) throw new PageChangedError('未能确认唯一的任务标签页，请检查当前页面。');
@@ -355,7 +413,9 @@ export class WebWindow {
     }
     const hop = !this.lease && this.resume?.hop;
     const reconnect = hop?.expires > Date.now() && hop.target === digest(href);
-    const action = reading && (this.following ? this.navigation :
+    // 点击后若已回读到原页面，只接受被点链接的精确目标。按域名猜测会误接入其他标签内容。
+    const followsLink = this.following && (!this.navigation.settled || href === this.location || this.navigation.link === href);
+    const action = reading && (followsLink ? this.navigation :
       reconnect ? { tab: this.tab, count: this.tabCount, strip: hop.strip, sawLink: true } : undefined);
     const child = isChildTab(action, tabs, tab);
     if (!child && (tabCount !== this.tabCount || tab !== this.tab)) {
@@ -374,8 +434,13 @@ export class WebWindow {
       if (this.picks && !action.sawLink) throw new PageChangedError('无法核对新标签的来源，请选择目标标签页继续。');
     }
     if (this.location && href !== this.location && !action && !this.expected && !(reading && !this.lease && this.resumeIsolated)) {
-      throw new PageChangedError(this.isolated ? '任务页面的地址已改变，请核对独立窗口后继续。' :
-        '任务标签的地址已改变。请重新选择标签页继续。');
+      const route = this.route;
+      if (!route || route.until <= Date.now() || this.lease?.window_id !== this.w.window_id ||
+          !relatedAddress(route, href) || !matchesPage(route.stamp, pageStamp(root, tabs, contentOf(state, root)))) {
+        throw new PageChangedError(this.isolated ? '任务页面的地址已改变，请核对独立窗口后继续。' :
+          '任务标签的地址已改变。请重新选择标签页继续。');
+      }
+      if (!reading) throw new RefreshPageError();
     }
     if (!reading && this.location !== href) throw new Error('页面已更新，先重新读取后再操作。');
     if (this.expected && !verified && !sameSite(this.expected, href)) throw new TransitionError('跳转后的站点与目标不同，未读取该页面。');
@@ -399,7 +464,7 @@ export class WebWindow {
   }
 
   // 探测时不改变当前绑定，连续读取得到稳定结果后一次性更新窗口、标签、地址和可继续的页面。
-  commitRead(lease) {
+  commitRead(lease, stamp) {
     const moved = this.location !== lease.href || this.tab !== lease.tab || this.tabCount !== lease.tabCount;
     if (lease.menu) this.menu?.confirm(lease.menu);
     this.lease = lease;
@@ -410,7 +475,15 @@ export class WebWindow {
       this.picks = lease.tabs;
       this.pickIndex = lease.tabs.findIndex(t => t.window_id === lease.window_id && t.tab === lease.tab);
     }
-    if (moved || !this.following) this.navigation = undefined;
+    // 只在本轮新建的专用窗口或本轮刚刚操作过的页面短时跟踪，不凭历史 URL 接管新页面。
+    // 有明确目标的链接独占跳转许可。不能让普通页面改址规则接管未命中链接的请求。
+    const interaction = this.following && !this.navigation.link;
+    if (!this.picks && stamp && lease.tabCount === 1 && (this.expected || interaction)) {
+      this.route = { stamp, href: lease.href, interacted: interaction,
+        until: interaction ? this.navigation.routeUntil : Date.now() + routeLifetime };
+    } else if (this.route?.stamp.key !== stamp?.key || lease.tabCount !== 1) this.route = undefined;
+    if (moved || !this.following || !this.navigation.link) this.navigation = undefined;
+    else this.navigation.settled = true;
     this.openingChrome = false;
     this.expectedSeen = false;
     this.expected = this.priorAddress = this.initial = undefined;
@@ -418,16 +491,29 @@ export class WebWindow {
 
   async snapshot(options, call, signal, accept) {
     let state, root, frame, strip, lease;
+    const started = Date.now();
+    let confirming, loading = false, failures = 0;
     for (let n = 0; ; n++) {
       try {
         root = undefined;
-        ({ state, frame, strip } = await this.state(call, options.include_screenshot));
+        ({ state, frame, strip } = await this.state(call, options.include_screenshot && !loading));
         root = pageOf(state);
         const hop = !this.lease && this.resume?.hop;
         if (hop?.expires > Date.now() && n < 5 && root && digest(root.url) !== hop.target) {
           throw new TransitionError('正在核对中断时的跳转。');
         }
-        lease = this.validate(strip, root, true);
+        lease = this.validate(strip, root, true, state);
+        const changed = this.location && (lease.href !== this.location || lease.tab !== this.tab);
+        if (changed && (!this.following || this.navigation.settled) && !this.expected && this.route && confirming !== lease.href) {
+          if (n >= 24 || Date.now() - started >= pageLoadTimeout) throw new PageChangedError('任务地址持续变化，无法确认稳定页面。');
+          confirming = lease.href;
+          await wait(this.fast ? 110 : 300, signal);
+          continue;
+        }
+        if (loading && options.include_screenshot && this.canSee) {
+          loading = false;
+          continue;
+        }
         if (this.following && !this.navigation.waited && this.navigation.link && this.navigation.link !== this.location && lease.href === this.location) {
           // 异步路由可能先更新控件，几百毫秒后才更换地址。筛选过的旧快照与整页快照也不能直接比较。
           if ([1, 3, 5].includes(n) && await this.checkPopup(call)) continue;
@@ -436,14 +522,32 @@ export class WebWindow {
         }
         break;
       } catch (error) {
+        if (error instanceof PageUnavailableError) {
+          // 浏览器先创建窗口，再发布 AXWebArea。只轮询原窗口，在脚本调用上限内保留后续核验空间。
+          const elapsed = Date.now() - started;
+          if (n >= 24 || elapsed >= pageLoadTimeout || (error.code === 'browser_error_page' && n >= 3)) throw error;
+          if (!loading && n >= 2) this.emit?.({ type: 'phase', message: '等待任务网页加载，正在核对原窗口' });
+          loading = n >= 2;
+          confirming = undefined;
+          await wait(Math.min(pageLoadTimeout - elapsed, [80, 160, 300, 500, 750][n] ?? 1000), signal);
+          continue;
+        }
         const reconnecting = !this.lease && this.resume?.hop?.expires > Date.now();
-        if (!(error instanceof TransitionError) || n >= 10 || (root && !this.following && !this.expected && !reconnecting && n >= 2)) throw error;
+        if (!(error instanceof TransitionError) || n >= 24 || failures >= 10 ||
+            (root && !this.following && !this.expected && !reconnecting && failures >= 2)) throw error;
+        failures++;
         await wait(this.fast ? [80, 160, 245, 345][n] ?? 550 : 400, signal);
       }
     }
+    if (lease.href !== this.location || lease.tab !== this.tab) {
+      this.refs.clear();
+      this.rect = undefined;
+      if (options.scope_ref || options.continuation) throw new RefreshPageError();
+    }
     const scope = options.scope_ref ? this.refs.get(options.scope_ref) : null;
     if (options.scope_ref && !scope) throw new Error('范围引用已过期，请重新读取。');
-    const { index, ...page } = describePage(state, root, { ...options, scope: scope?.element_index }, ++this.generation);
+    const nodes = contentOf(state, root);
+    const { index, ...page } = describePage(state, root, { ...options, scope: scope?.element_index }, ++this.generation, nodes);
     if (this.menu && (lease.href !== this.location || lease.tab !== this.tab)) this.menu = undefined;
     const menuState = this.menu ? strip : state;
     const menus = popupMenus(menuState);
@@ -457,8 +561,10 @@ export class WebWindow {
     const rect = frame && pageRect(state, root);
     const image = rect && await this.crop(frame, state, rect, signal);
     this.rect = image && rect;
-    accept(image, lease, label(root));
+    accept(image, lease, label(root), pageStamp(root, tabsOf(strip), nodes));
     return { ...page, page: { url: root.url, title: label(root), ...(inspectorOpen && { inspectorOpen }) }, screenshot: this.rect,
+      emptyDocument: !nodes.some(x => (actionable.has(x.role) && x.element_token && x.enabled !== false) ||
+        (['AXHeading', 'AXStaticText', 'AXImage'].includes(x.role) && label(x))),
       contextMenu, ...(menus.length && !contextMenu && { notice: '窗口中有无法核实来源的菜单，请先关闭后再继续。' }),
       missingFrame: options.include_screenshot && this.canSee && !image,
       waiting: this.navigation?.waited && lease.href === this.location };
@@ -476,7 +582,8 @@ export class WebWindow {
       (this.menu?.kind === 'page' && name === 'browser_click' && this.refs.get(args.ref)?.role === 'AXMenuItem');
     const { state, strip } = await this.state(call, hover || coordinates, 2000, menuTarget);
     const page = pageOf(state);
-    this.validate(strip, page);
+    if (!page || (this.following && page.url !== this.location && this.navigation.link === page.url)) throw new RefreshPageError();
+    this.validate(strip, page, false, state);
     const w = this.w;
     const menus = popupMenus(state);
     if ((menus.length || this.menu?.kind === 'browser' || name === 'browser_dismiss_menu') &&

@@ -556,3 +556,268 @@ test('极速网页先用 AX 确认新窗口内容，稳定后只截一次页面�
   assert.equal(calls.filter(x => x.name === 'launch_app').length, 0);
   assert.ok(calls.filter(x => x.name === 'get_window_state').every(x => x.window_id === 22));
 });
+
+const chrome = { name: 'Chrome', bundle: 'com.google.Chrome', pids: [pid] };
+const product = url + 'shop/buy-computer/workstation/';
+function storefront(edit) {
+  let current = product;
+  const fixtureData = fixture({ fast: true, resolve: async () => chrome, start: { mode: 'web', url: product },
+    edit(state, serial, args) {
+      state.elements[3].url = state.elements[0].value = current;
+      Object.assign(state.elements[5], { role: 'AXButton', label: '切换容量', url: undefined });
+      edit?.(state, serial, args);
+    } });
+  return { ...fixtureData, move: address => { current = address; } };
+}
+
+test('慢加载时只轮询任务窗口，首屏超过旧的十轮等待也不重开窗口或重复截图', async () => {
+  const { rt, calls, events } = storefront((state, n) => {
+    if (n < 7) state.elements = state.elements.slice(0, 2);
+    else if (n < 13) state.elements[3].url = 'about:blank';
+  });
+  const r = await rt.execute('return web.open()');
+  assert.equal(r.isError, false, r.content[0].text);
+  assert.equal(rt.webWindow.lease.href, product);
+  assert.equal(calls.filter(x => x.name === 'launch_app').length, 1);
+  assert.equal(calls.filter(x => x.include_screenshot).length, 1);
+  assert.ok(events.some(e => e.type === 'phase' && /加载/.test(e.message)));
+  assert.equal(rt.pendingVerification, false);
+});
+
+test('同一商品配置连续改址和延迟改址可以继续，旧引用不能点击，续跑只保留最后核实的地址', async () => {
+  const { rt, calls, move } = storefront();
+  await rt.execute('return web.open()');
+  const old = rt.webWindow.refs.keys().next().value;
+  await rt.execute('return web.click(' + JSON.stringify(old) + ')');
+  move(product + 'small');
+  const first = await rt.execute('return web.read()');
+  assert.equal(first.isError, false, first.content[0].text);
+  const stale = rt.webWindow.refs.keys().next().value;
+  move(product + 'large?color=black');
+  const next = await rt.execute('return web.read({query:"切换容量"})');
+  assert.equal(next.isError, false, next.content[0].text);
+  assert.equal(rt.webWindow.lease.href, product + 'large?color=black');
+  assert.equal(rt.blocked, undefined);
+  assert.ok((await rt.execute('return web.click(' + JSON.stringify(stale) + ')')).isError);
+  assert.equal(calls.filter(c => c.name === 'click').length, 1);
+});
+
+test('操作前恰好改址时丢弃旧点击，自动回读并提示重新定位，同一任务可以继续', async () => {
+  const { rt, move, calls } = storefront();
+  await rt.execute('return web.open()');
+  const stale = rt.webWindow.refs.keys().next().value;
+  move(product + '?variant=2');
+  const r = await rt.execute('return web.click(' + JSON.stringify(stale) + ')');
+  assert.equal(rt.blocked, undefined);
+  assert.equal(rt.webWindow.lease.href, product + '?variant=2');
+  assert.ok(r.isError);
+  assert.match(r.content[0].text, /未发送/);
+  assert.equal(calls.filter(c => c.name === 'click').length, 0);
+  const fresh = await rt.execute('const s=await web.read();return web.click(s.actions[0].split(" ")[0])');
+  assert.equal(fresh.isError, false, fresh.content[0].text);
+  assert.equal(calls.filter(c => c.name === 'click').length, 1);
+});
+
+test('脚本捕获改址错误也不能在同一轮对新画面重发旧坐标', async () => {
+  const { rt, move, calls } = storefront();
+  await rt.execute('return web.open()');
+  move(product + '?size=2');
+  const r = await rt.execute('try { await web.click({x:21,y:31}) } catch {} return web.click({x:21,y:31})');
+  assert.ok(r.isError);
+  assert.equal(calls.filter(c => c.name === 'click').length, 0);
+  assert.equal(rt.pendingVerification, false);
+  assert.equal(rt.blocked, undefined);
+});
+
+test('同轮普通读取跨地址也会淘汰旧图，串行和并发排队的旧坐标都不能落到新页', async () => {
+  for (const script of ['await web.read({shot:true});return web.click(21,31)',
+    'return Promise.all([web.read({shot:true}),web.click(21,31)])']) {
+    const { rt, move, calls } = storefront();
+    await rt.execute('return web.open()');
+    move(product + '?color=red');
+    const r = await rt.execute(script);
+    assert.equal(r.isError, true);
+    assert.equal(calls.filter(c => c.name === 'click').length, 0);
+    assert.equal(rt.webWindow.lease.href, product + '?color=red');
+    assert.equal(rt.blocked, undefined);
+  }
+  const { rt } = storefront((state, n) => {
+    if (n >= 3) state.elements[3].url = product + '?color=red';
+  });
+  const r = await rt.execute('await web.open();return web.read()');
+  assert.equal(r.isError, false, r.content[0].text);
+  assert.match(r.content[0].text, /color=red/);
+  assert.equal(r.content.length, 1);
+});
+
+test('按钮已回读后不继承任意跳转权限，目录前缀和标题相同也需要可核对的页面内容', async () => {
+  for (const dest of ['https://other.example/private', product + 'account/payment/edit', product + 'unrelated']) {
+    let changed = false;
+    const { rt, move, calls } = storefront(state => {
+      if (changed) {
+        state.observations[0].value = 'PRIVATE DATA';
+        if (dest.endsWith('unrelated')) state.elements[5].label = '其他控件';
+      }
+    });
+    await rt.execute('return web.open()');
+    const ref = rt.webWindow.refs.keys().next().value;
+    await rt.execute('return web.click(' + JSON.stringify(ref) + ')');
+    assert.equal(rt.pendingVerification, false);
+    changed = true;
+    move(dest);
+    const r = await rt.execute('return web.read({shot:true})');
+    assert.ok(r.isError && rt.blocked);
+    assert.equal(rt.webWindow.lease.href, product);
+    assert.equal(calls.filter(c => c.name === 'click').length, 1);
+    assert.doesNotMatch(JSON.stringify(r), /PRIVATE DATA|FULL-WINDOW/);
+  }
+});
+
+test('同一窗口内切到其他页面、标签或不同来源，不能凭相同标题接管', async () => {
+  for (const dest of [url + 'private', url + 'shop/buy-computer/other', 'https://elsewhere.test/shop/buy-computer/workstation/',
+    'http://www.example.org/shop/buy-computer/workstation/', 'switch', 'title', 'expired']) {
+    let changed = false;
+    const { rt, move, calls } = storefront(state => {
+      if (changed && dest === 'switch') state.elements.push({ role: 'AXTab', selected: false, title: 'other' });
+      if (changed && dest === 'title') state.elements[3].label = '个人页面';
+    });
+    await rt.execute('return web.open()');
+    changed = true;
+    if (dest === 'expired') rt.webWindow.route.until = Date.now() - 1;
+    move(dest.startsWith('http') ? dest : product + '?variant=new');
+    const response = await rt.execute('return web.read({shot:true})');
+    assert.ok(response.isError && rt.blocked, dest);
+    assert.equal(response.content.length, 1);
+    assert.equal(rt.webWindow.lease.href, product);
+    assert.ok(!calls.some(x => x.name === 'click'));
+  }
+});
+
+test('没有相关操作时拒绝同目录的其他记录，同名导航链接不能覆盖不同正文标题', async () => {
+  for (const kind of ['sibling', 'heading', 'sharedMenu']) {
+    let changed = false;
+    const { rt, move } = storefront(state => {
+      state.elements[3].label = state.elements[1].title = '订单详情';
+      state.elements.push({ role: 'AXLink', parent_index: 6, label: '返回首页', url, element_token: 'shared' });
+      if (kind === 'heading') state.elements.push({ role: 'AXHeading', parent_index: 6, label: changed ? '订单 200' : '订单 100' });
+      if (kind === 'sharedMenu') state.elements[5].label = changed ? '切换收件人' : '更改电话';
+      if (changed) state.observations[0].value = 'PRIVATE ORDER';
+    });
+    move(product + '100');
+    await rt.execute('return web.open()');
+    assert.equal(rt.webWindow.lease.href, product + '100');
+    changed = true;
+    move(product + (kind === 'sibling' ? '200' : '100?id=200'));
+    const r = await rt.execute('return web.read({shot:true})');
+    assert.ok(r.isError && rt.blocked);
+    assert.doesNotMatch(JSON.stringify(r), /PRIVATE ORDER/);
+    assert.equal(rt.webWindow.lease.href, product + '100');
+  }
+});
+
+test('点链接后已回读原页，只接入精确目的地，不能通过同模板页面改址规则接管其他记录', async () => {
+  const link = product + 'promo';
+  for (const href of ['http://www.example.org:8080/account/private', product + '200', link]) {
+    const original = product + '100';
+    const { rt, move, calls } = storefront(state => {
+      Object.assign(state.elements[5], { role: 'AXLink', url: link });
+      state.elements.push({ role: 'AXButton', parent_index: 6, label: '显示商品', element_token: 'same' },
+        { role: 'AXHeading', parent_index: 6, label: '订单详情' });
+      if (state.elements[3].url !== original) state.observations[0].value = '目标正文';
+    });
+    move(original);
+    await rt.execute('return web.open()');
+    const ref = rt.webWindow.refs.keys().next().value;
+    await rt.execute('return web.click(' + JSON.stringify(ref) + ')');
+    assert.equal(rt.pendingVerification, false);
+    assert.equal(rt.webWindow.route, undefined);
+    move(href);
+    const r = await rt.execute('return web.read()');
+    if (href === link) {
+      assert.equal(r.isError, false, r.content[0].text);
+      assert.match(r.content[0].text, /目标正文/);
+      assert.equal(rt.webWindow.lease.href, href);
+    } else {
+      assert.ok(r.isError && rt.blocked);
+      assert.doesNotMatch(JSON.stringify(r), /目标正文/);
+      assert.equal(rt.webWindow.lease.href, original);
+    }
+    assert.equal(calls.filter(c => c.name === 'click').length, 1);
+  }
+});
+
+test('网页改址后旧分页和范围均不能套到新内容，空白过渡后连续核实新地址', async () => {
+  for (const query of ['{scope_ref:ref}', '{continuation:"500"}']) {
+    let loading;
+    const { rt, move } = storefront(state => {
+      if (loading > 0) { state.elements[3].url = 'about:blank'; loading--; }
+    });
+    await rt.execute('return web.open()');
+    const stale = rt.webWindow.refs.keys().next().value;
+    move(product + '?variant=new');
+    loading = 3;
+    const r = await rt.execute('const ref=' + JSON.stringify(stale) + ';return web.read(' + query + ')');
+    assert.equal(r.isError, false, r.content[0].text);
+    assert.match(r.content[0].text, /原范围或分页已失效/);
+    assert.match(r.content[0].text, /公开起售价/);
+    assert.equal(rt.webWindow.lease.href, product + '?variant=new');
+    assert.equal(rt.webWindow.refs.has(stale), false);
+  }
+});
+
+test('浏览器错误页有可回传的原因，未把窗口截图当成功证据，也不重新提交网址', async () => {
+  const checkpoints = [];
+  const { rt, calls } = storefront(state => {
+    state.elements[3].url = 'chrome-error://chromewebdata/';
+    state.elements.push({ ...page, element_index: 19, parent_index: 5, depth: 5, url: product, title: 'PRIVATE' },
+      { role: 'AXStaticText', parent_index: 19, value: 'PRIVATE' });
+  });
+  rt.checkpoint = event => checkpoints.push(event);
+  const r = await rt.execute('return web.open()');
+  assert.equal(r.isError, true);
+  assert.equal(rt.observed, false);
+  assert.equal(rt.pendingVerification, true);
+  assert.equal(checkpoints.at(-1).webIssue, 'browser_error_page');
+  assert.equal(r.content.length, 1);
+  assert.match(r.content[0].text, /浏览器显示加载错误页/);
+  assert.doesNotMatch(r.content[0].text, /PRIVATE/);
+  await assert.rejects(rt.execute('return web.open()'), /网络或证书/);
+  assert.equal(calls.filter(c => c.name === 'launch_app').length, 1);
+  assert.equal(calls.filter(c => c.include_screenshot).length, 0);
+});
+
+test('首屏一直在跳转时不把最后一次探测当作稳定落地页', async () => {
+  const { rt } = storefront((state, n) => { state.elements[3].url = product + '?next=' + n; });
+  const r = await rt.execute('return web.open()');
+  assert.ok(r.isError && rt.blocked);
+  assert.equal(rt.observed, false);
+  assert.equal(rt.webWindow.lease, undefined);
+  assert.equal(rt.pendingVerification, true);
+  assert.equal(r.content.length, 1);
+});
+
+test('无正文、控件或截图时继续等待且不能核验成功，筛选无命中仍可正常返回', async () => {
+  const { rt, calls } = storefront(state => { state.elements.length = 4; state.observations = []; });
+  rt.webWindow.canSee = false;
+  const r = await rt.execute('return web.open()');
+  assert.ok(r.isError && rt.blocked);
+  assert.equal(rt.observed, false);
+  assert.equal(rt.pendingVerification, true);
+  assert.equal(calls.filter(c => c.name === 'launch_app').length, 1);
+  const ready = storefront().rt;
+  ready.webWindow.canSee = false;
+  const match = await ready.execute('await web.open();return web.read({query:"无命中的关键词"})');
+  assert.equal(match.isError, false, match.content[0].text);
+  assert.equal(JSON.parse(match.content[0].text).text, '');
+});
+
+test('网页加载期间能立即取消，后续不再查询或写入', async () => {
+  const controller = new AbortController();
+  const { rt, calls } = storefront((state, n) => {
+    state.elements[3].url = 'about:blank';
+    if (n === 2) setTimeout(() => controller.abort(new Error('测试取消')), 15);
+  });
+  await assert.rejects(rt.execute('return web.open()', controller.signal), /测试取消/);
+  assert.equal(calls.filter(c => c.name === 'get_window_state').length, 2);
+  assert.equal(calls.filter(c => c.name === 'launch_app').length, 1);
+});

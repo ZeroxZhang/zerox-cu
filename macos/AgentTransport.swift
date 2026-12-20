@@ -146,7 +146,9 @@ final class AgentTransport {
             try configure(fd)
             if address({ connect(fd, $0, $1) }) == 0 {
                 try verify(fd)
-                try send(message, to: fd)
+                var local = message
+                local["pairing"] = ProcessInfo.processInfo.environment["ZEROX_CU_PAIRING"]
+                try send(local, to: fd)
                 return try receive(fd, max: 512001)
             }
             guard launch, errno == ENOENT || errno == ECONNREFUSED,

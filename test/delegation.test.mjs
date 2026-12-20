@@ -75,9 +75,29 @@ test('五种客户端的配置指向同一份原生可执行文件，不传递�
   assert.throws(() => mcpConfig('codex', '/tmp/\nmalicious'));
 });
 
+test('五种客户端的免确认配置只含配对占位符，不能靠 MCP 参数、上下文或自报名称传递配对码', () => {
+  const command = '/Users/示例/测试.app/Contents/MacOS/zerox-cu';
+  const env = { ZEROX_CU_PAIRING: '__ZEROX_CU_PAIRING__' };
+  for (const client of ['trae', 'antigravity', 'grok', 'codex', 'deepseek']) {
+    const options = parse(['mcp-config', client, '--pairing-template', '--app', '/Users/示例/测试.app']);
+    const data = mcpConfig(client, command, options.paired);
+    assert.equal(data.split(env.ZEROX_CU_PAIRING).length, 2);
+    assert.ok(!mcpConfig(client, command).includes('PAIRING'));
+    if (client === 'codex') assert.match(data, /\nenv = \{ ZEROX_CU_PAIRING = "__ZEROX_CU_PAIRING__" \}$/);
+    else {
+      const server = client === 'deepseek' ? yaml(data)[0].insert[0].config : JSON.parse(data).mcpServers.zerox_cu;
+      assert.deepEqual(server.env, env);
+      assert.equal(server.command, command);
+      assert.deepEqual(server.args, ['mcp']);
+    }
+  }
+  assert.throws(() => parse(['mcp', '--pairing-template']));
+  assert.throws(() => readDelegation({ ...delegation, context: { text: 'zcu_pair_' + '0'.repeat(64) } }, desktop));
+});
+
 test('委派背景仅作数据，拒绝伪造的工具、脚本、认证和配置字段', () => {
   assert.deepEqual(readDelegation(delegation, desktop), delegation);
-  for (const field of ['tools', 'profile', 'provider', 'model', 'script', 'systemPrompt', 'api_key', 'password', 'baseUrl']) {
+  for (const field of ['tools', 'profile', 'provider', 'model', 'script', 'systemPrompt', 'api_key', 'password', 'baseUrl', 'ZEROX_CU_PAIRING']) {
     assert.throws(() => readDelegation({ ...delegation, [field]: 1 }, desktop));
     assert.throws(() => readDelegation({ ...delegation, context: { inner: [{ [field]: 1 }] } }, desktop));
   }
@@ -251,6 +271,9 @@ test('执行模型看到上下文和唯一 run_script，结构化回传须有证
     { result: { password: 'secret' } }, { result: { nested: 'Bearer synthetic' } }]) {
     assert.equal(parseReport(JSON.stringify({ ...report, ...change })), undefined);
   }
+  const escapedKey = JSON.stringify({ ...report, result: { inner: { ['zcu_pair_' + '0'.repeat(64)]: 0 } } })
+    .replace('zcu_', '\\u007acu_');
+  assert.equal(parseReport(escapedKey), undefined);
   assert.equal(parseReport(JSON.stringify({ ...report, status: 'partial' })).status, 'partial');
   assert.equal(parseReport(JSON.stringify({ ...report, status: 'needs_input' })).status, 'needs_input');
 });

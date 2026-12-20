@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { automaticAddress, httpUrl, taskAddress } from './web-start.mjs';
+import { PageChangedError, PageUnavailableError } from './web-tabs.mjs';
 export { httpUrl } from './web-start.mjs';
 
 export function pageSummary(state) {
@@ -93,23 +94,35 @@ export class Browser {
       ...(shot && { max_image_dimension: 1440, screenshot_format: 'jpeg', screenshot_quality: 86 }),
     };
     const full = !query && !continuation && !scope_ref;
-    let prior;
+    let prior, priorURL, changes = 0;
+    const started = Date.now();
     for (let n = 0; ; n++) {
       // 首次确认导航和空白页轮询只读 AX，画面稳定时再截取并裁剪网页。
       const probe = transition && n === 0;
       const state = await call('get_browser_state', probe ? { ...opts, include_screenshot: false } : opts);
       const key = viewKey(state);
-      const empty = !state.page?.url || state.page.url === 'about:blank' || (!state.refs?.length &&
-        !state.content_refs?.some(x => x.name && x.role !== 'rootwebarea'));
+      const empty = !state.page?.url || state.page.url === 'about:blank' || (state.emptyDocument ?? (full &&
+        !state.refs?.length && !state.content_refs?.some(x => x.name && x.role !== 'rootwebarea')));
       const unchanged = transition && transition.previous === key;
+      // 仅有地址、标题不能核实页面。原页有正文但筛选无命中时，emptyDocument 仍为 false。
+      const noEvidence = empty && !state.contextMenu && !state.screenshot;
+      if (noEvidence && (n >= 24 || Date.now() - started >= 20000)) {
+        throw new PageUnavailableError('page_empty', '页面只有标题和地址，未读到正文、控件或有效截图。请检查加载状态和录屏权限。');
+      }
+      const changedURL = transition && priorURL !== undefined && priorURL !== state.page?.url;
+      if (changedURL && ++changes >= 5) {
+        throw new PageChangedError('任务页仍在连续跳转，无法核实稳定的落地页。');
+      }
       // 地区提示、字体和异步入口可能在首屏完成后挪动点击坐标。
       // 发生导航后等待连续两次读取稳定，只重读页面，不重发导航或点击。
-      if (n < 5 && ((full && empty && !state.contextMenu) || (state.missingFrame && n < 2) ||
+      if (noEvidence || changedURL || (n < 5 && ((full && empty && !state.contextMenu) || (state.missingFrame && n < 2) ||
           (transition?.type === 'rightClick' && !state.contextMenu && n < 3) ||
           (transition?.type === 'inspect' && !state.page?.inspectorOpen) ||
-          (transition && (prior !== key || (unchanged && n < 3))))) {
+          (transition && (prior !== key || (unchanged && n < 3)))))) {
         prior = key;
-        const pause = this.fast && !unchanged ? [110, 185, 310, 495, 800][n] : 380;
+        priorURL = state.page?.url;
+        if (noEvidence && state.emptyDocument) opts.include_screenshot = true;
+        const pause = n >= 5 ? 1000 : this.fast && !unchanged ? [110, 185, 310, 495, 800][n] : 380;
         await delay(pause, undefined, { signal });
         continue;
       }
