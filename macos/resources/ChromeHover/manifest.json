@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "zerox-cu · 后台悬停",
+  "version": "1.0.1",
+  "description": "点击图标允许 zerox-cu 在这个标签页内模拟悬停。再次点击、切换标签、导航或 10 分钟后断开。",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxnVamcspjun2gwqiOpiaLNzvloXFDJYiqCJPgh0HYGQ/qJeaor2rTUjxYNl9expxTbzKsylNJQmcrqVeR9s3L1jOewR3scn22ivo/GjPgQAkaDDjrxG7s2vpvbCVQgbL6VqEOwgfVo4VRCsnvkzEshInBq3CFWx5c1S09LxX40kxsCCKGrnIpO83HzRcGcrlG97Kx2UdsreQbMBB4RhswhUjuO+yBKkdYp6juTXIN0Bz4D+y6qD6kIC1YnZRW4dFRdUXr5s5+rQdztnTgHisDzujMD7pO3Gd22aHyzbMlMCmooqNQe9E7AiIgQKNqy/MInB6XYU9z/C0IgDzY7tf6wIDAQAB",
+  "permissions": ["activeTab", "debugger", "nativeMessaging"],
+  "action": { "default_title": "在当前标签页允许 zerox-cu 后台悬停" },
+  "background": { "service_worker": "worker.js" }
+}

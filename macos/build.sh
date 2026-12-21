@@ -25,6 +25,8 @@ mkdir -p "$contents/MacOS" "$contents/Helpers" "$engine" "$temp/AppIcon.iconset"
 cp macos/resources/Info.plist "$contents/Info.plist"
 cp package.json LICENSE "$engine/"
 /usr/bin/ditto --noextattr --norsrc skills/zerox-cu "$contents/Resources/skills/zerox-cu"
+/usr/bin/ditto --noextattr --norsrc macos/resources/ChromeHover "$contents/Resources/ChromeHover"
+/usr/bin/install -m 755 macos/resources/ChromeHoverHost "$contents/Resources/ChromeHoverHost"
 for dir in src bin node_modules; do
   /usr/bin/ditto --noextattr --norsrc "$dir" "$engine/$dir"
 done

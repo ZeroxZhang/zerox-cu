@@ -144,6 +144,30 @@ test('明确要求右键而模型误称没有右键工具时提醒一次，操�
   assert.equal(no.calls.filter(x => x === 'right_click').length, 1);
 });
 
+test('模型误报网页不支持悬停时只纠正一次，试过或只读时不再推动操作', async () => {
+  const make = (steps, traces, readOnly) => {
+    const s = setup(steps);
+    s.runtime.browser = { progress: new WebProgress() };
+    s.runtime.observed = true;
+    s.runtime.traces = traces;
+    if (readOnly) s.runtime.delegation = { readOnly: true };
+    return s;
+  };
+  const task = '悬停创建按钮查看选项';
+  const no = () => assistant('无法直接悬停按钮。');
+  const first = make([no(), context => {
+    assert.match(JSON.stringify(context.messages.filter(m => m.role === 'user')), /web\.hover/);
+    return no();
+  }], ['open', 'read']);
+  await assert.rejects(first.run({ task }), /无法直接悬停/);
+  assert.equal(first.core.state.callCount, 2);
+  for (const [steps, readOnly] of [[['open', 'hover', 'read'], false], [['open'], true]]) {
+    const s = make([no()], steps, readOnly);
+    await assert.rejects(s.run({ task }), /无法直接悬停/);
+    assert.equal(s.core.state.callCount, 1);
+  }
+});
+
 test('模拟模型流在成功写入后中断，恢复时只继续读取，不重放写入', async () => {
   const s = setup([script(read), script(write), assistant([], { stopReason: 'error', errorMessage: 'connection reset' }),
     script(read), assistant('恢复成功')]);

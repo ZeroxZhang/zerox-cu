@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { env } from './lifetime.mjs';
 import { isRead } from './queue.mjs';
 import { httpUrl } from './browser.mjs';
+import { extensionHover, hoverSocket } from './chrome-hover.mjs';
 
 const inputs = new Set(['click', 'double_click', 'right_click', 'scroll', 'move_cursor', 'drag',
   'press_key', 'hotkey', 'type_text', 'set_value', 'invoke_menu']);
@@ -14,6 +15,8 @@ const object = item => item && typeof item === 'object' && !Array.isArray(item);
 // 只有本机网页适配器能生成这个标记。模型提供的 JSON 不能构造 Symbol 或追加启动参数。
 const chromeURL = Symbol('Chrome task window');
 export const chromeWindow = url => ({ [chromeURL]: httpUrl(url) });
+const webPoint = Symbol('Verified web hover');
+export const windowHover = (w, request) => ({ ...w, [webPoint]: request });
 
 function requireBackground(args) {
   if (!object(args) || (args.delivery_mode != null && args.delivery_mode !== 'background') ||
@@ -65,7 +68,7 @@ export function backgroundArgs(name, raw, canSee = true) {
     }
     return raw;
   }
-  if (!inputs.has(name) && name !== 'run_steps') throw new Error(forbidden);
+  if (!inputs.has(name) && name !== 'run_steps' && !(name === 'window_hover' && raw[webPoint])) throw new Error(forbidden);
   const args = { ...raw };
   const target = args.target ?? args;
   if (!exact(target.pid) || !exact(target.window_id) ||
@@ -99,11 +102,31 @@ const source = fileURLToPath(new URL('../macos/resources/InputCheck.swift', impo
 const unavailable = '无法检查目标应用是否正由你操作，已停止输入。请重新检查安装。';
 const busy = '你正在操作目标应用，已停止本次输入。请核对窗口后再继续。';
 
-// 写入在 ActionQueue 内串行。助手只返回目标进程是否正在被使用，不记录按键、指针位置或窗口名。
+// 写入在 ActionQueue 内串行。助手只接收进程号或本机核对过的悬停位置，不记录按键、指针或窗口名。
 export class InputCheck {
   async check(pid, signal) {
-    signal?.throwIfAborted();
     if (!exact(pid)) throw new Error(unavailable);
+    if (await this.request(String(pid), signal) !== 'idle') throw new Error(unavailable);
+  }
+
+  async hover(args, signal) {
+    if (!args[webPoint]) throw new Error(forbidden);
+    const socket = await hoverSocket(args.pid);
+    const target = { ...args[webPoint], pid: args.pid, window: args.window_id, viaExtension: !!socket };
+    let result;
+    try { result = await this.request(JSON.stringify(target), signal); }
+    catch (error) {
+      if (error.message === busy) return { structuredContent: { refusal: { code: 'user_busy' } } };
+      throw error;
+    }
+    if (result === 'locked') return { structuredContent: { degraded_reason: 'screen_locked' } };
+    if (socket && result === 'ready') result = await extensionHover(socket, target, signal);
+    if (!['sent', 'inactive', 'permission', 'changed', 'mismatch'].includes(result)) throw new Error(unavailable);
+    return { structuredContent: { status: result } };
+  }
+
+  request(request, signal) {
+    signal?.throwIfAborted();
     if (!this.child) {
       const bundled = existsSync(helper);
       const child = this.child = spawn(bundled ? helper : '/usr/bin/xcrun', bundled ? [] : ['swift', source],
@@ -115,21 +138,21 @@ export class InputCheck {
       child.once('exit', failed);
       this.lines = createInterface({ input: child.stdout });
       this.lines.on('line', line => {
-        if (this.child === child) this.pending?.(line === 'idle' ? null : new Error(line === 'busy' ? busy : unavailable));
+        if (this.child === child) this.pending?.(line === 'busy' ? new Error(busy) : null, line);
       });
     }
     return new Promise((resolve, reject) => {
       const cancel = () => this.close(signal.reason);
       const timer = setTimeout(() => this.close(), existsSync(helper) ? 3000 : 30000);
-      this.pending = error => {
+      this.pending = (error, result) => {
         clearTimeout(timer);
         signal?.removeEventListener('abort', cancel);
         this.pending = undefined;
         if (error) reject(error);
-        else resolve();
+        else resolve(result);
       };
       signal?.addEventListener('abort', cancel, { once: true });
-      this.child.stdin.write(String(pid) + '\n');
+      this.child.stdin.write(request + '\n');
     });
   }
 

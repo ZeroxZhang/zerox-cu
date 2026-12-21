@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import { checkHover, hoverFixture } from './hover-fixture.mjs';
 
 // 只在回环地址提供本地页面，无外链、无登录、无模型请求。子窗口的进程号来自应用自己的启动管道。
 export async function checkWeb({ driver, CodeMode, InputCheck, signal, permissions, verify }) {
@@ -14,7 +15,7 @@ export async function checkWeb({ driver, CodeMode, InputCheck, signal, permissio
       '<div id="choices" role="menu" hidden><button role="menuitem" onclick="choices.hidden=true;result.textContent=\'SelectedOK\'">ChooseProbe</button></div>' +
       '<p id="result"></p>' +
       '<input aria-label="TextProbe" oninput="document.querySelector(&quot;#echo&quot;).textContent=this.value">' +
-      '<p id="echo"></p><a target="_blank" href="/popup">NewPageProbe</a>');
+      '<p id="echo"></p><a target="_blank" href="/popup">NewPageProbe</a>' + hoverFixture);
   });
   let runtime, pid;
   try {
@@ -32,7 +33,7 @@ export async function checkWeb({ driver, CodeMode, InputCheck, signal, permissio
     const run = async (script, expected) => {
       const result = await runtime.execute(script, signal);
       assert.ok(!result.isError, result.content[0].text);
-      assert.ok(result.content[0].text.includes(expected), expected + ' 未成功回读');
+      assert.ok(result.content[0].text.includes(expected), expected + ' 未成功回读 ' + result.content[0].text);
       assert.equal(runtime.webWindow.lease.pid, pid);
       await verify();
       return result;
@@ -40,6 +41,7 @@ export async function checkWeb({ driver, CodeMode, InputCheck, signal, permissio
     runtime = start();
     const opened = await run('return await web.open()', 'AlphaOne');
     if (permissions.screen_recording) assert.equal(opened.content[1].type, 'image');
+    await checkHover(run, permissions.screen_recording);
     const control = 'const s=await web.read();const find=name=>s.actions.find(x=>x.includes(name)).split(" ")[0];';
     const menu = await run(control + 'return web.rightClick(find("RightProbe"))', 'ChooseProbe');
     assert.equal(menu.details.calls.filter(name => name === 'right_click').length, 1);
@@ -57,7 +59,7 @@ export async function checkWeb({ driver, CodeMode, InputCheck, signal, permissio
     await run('return await web.open()', 'BetaTwo');
     await run(control + 'await web.click(find("NewPageProbe"));return await web.read()', '/popup');
     assert.deepEqual(seen.filter(path => path !== '/favicon.ico'), ['/first', '/second', '/popup']);
-    console.log('独立后台网页打开、右键选择菜单、输入、点击、导航、追问复用和新窗口链接通过，前台、指针和剪贴板未改变。');
+    console.log('独立后台网页打开、悬停及级联菜单、延迟按钮、右键选择、输入、导航、追问复用和新窗口链接通过，前台、指针和剪贴板未改变。');
   } finally {
     runtime?.close();
     if (pid) {

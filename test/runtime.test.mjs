@@ -189,10 +189,11 @@ test('自动提炼、跨进程载入和参数化重用，不存真实输入，�
   assert.deepEqual(deriveRecipe('web', ['click', 'click', 'read']).steps, ['click']);
 });
 
-test('工具库首次启动即含网页与桌面右键，桌面模板回读同一窗口，内置操作不重复落盘', async t => {
+test('工具库首次启动即含网页悬停与右键，桌面模板回读同一窗口，内置操作不重复落盘', async t => {
   const path = await temp(t);
   const library = await new Recipes(path).load();
   assert.deepEqual(library.list().map(r => [r.id, r.mode, r.builtIn]), [
+    ['web_hover_read', 'web', true],
     ['web_rightClick_read', 'web', true], ['desktop_right_click_read', 'desktop', true],
   ]);
   const calls = [];
@@ -206,10 +207,12 @@ test('工具库首次启动即含网页与桌面右键，桌面模板回读同�
   assert.equal(rt.pendingVerification, false);
   await rt.learn();
   await library.learn('web', ['rightClick', 'read']);
+  await library.learn('web', ['hover', 'read']);
   assert.deepEqual(await readdir(path), []);
   await assert.rejects(library.use('web', 'web_rightClick_read', { inputs: [['a','b']] }, () => assert.fail()), /不能批量/);
+  await assert.rejects(library.use('web', 'web_hover_read', { inputs: [['a','b']] }, () => assert.fail()), /不能批量/);
   assert.equal(library.list('desktop').length, 1);
-  assert.equal(library.list('web').length, 1);
+  assert.equal(library.list('web').length, 2);
   rt.close();
 });
 

@@ -11,7 +11,7 @@ const { Driver } = await import(new URL('driver.mjs', source));
 const { CodeMode } = await import(new URL('codemode.mjs', source));
 const { InputCheck } = await import(new URL('input.mjs', source));
 const driver = new Driver();
-const signal = AbortSignal.timeout(45000);
+const signal = AbortSignal.timeout(process.argv[4] === '--web' ? 90000 : 45000);
 let runtime, child;
 
 try {

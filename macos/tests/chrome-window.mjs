@@ -7,6 +7,8 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { checkHover, hoverFixture } from './hover-fixture.mjs';
+import { checkExtension, prepareExtension } from './chrome-extension.mjs';
 
 const source = pathToFileURL(resolve(process.argv[2] || '.', 'src') + '/');
 const { Driver } = await import(new URL('driver.mjs', source));
@@ -15,10 +17,12 @@ const { InputCheck } = await import(new URL('input.mjs', source));
 const { primeChrome } = await import(new URL('system.mjs', source));
 const driver = new Driver();
 const folder = await mkdtemp('/private/tmp/zerox-cu-chrome-');
-const signal = AbortSignal.timeout(60000);
-const browser = { bundle: 'com.google.Chrome', name: 'Google Chrome', pids: [] };
+const extension = process.argv.includes('--extension');
+const hover = extension || process.argv.includes('--hover');
+const signal = AbortSignal.timeout(hover ? 100000 : 60000);
+const browser = { bundle: extension ? 'com.google.chrome.for.testing' : 'com.google.Chrome', name: 'Google Chrome', pids: [] };
 const path = '/shop/test/configure/' + 'a'.repeat(124);
-let child, exited, runtime, firstRead, opens = 0, clicks = 0, loads = 0;
+let child, exited, runtime, firstRead, verifyCover, opens = 0, clicks = 0, loads = 0;
 const server = createServer(async (req, res) => {
   if (req.url !== path) { res.writeHead(204).end(); return; }
   loads++;
@@ -28,6 +32,7 @@ const server = createServer(async (req, res) => {
   await delay(5600);
   res.setHeader('Content-Type', 'text/html;charset=utf-8');
   res.end('<!DOCTYPE html><title>Local configurator</title><h1>LoadedOK</h1>' +
+    (extension ? '<style>html{overflow:scroll}::-webkit-scrollbar{width:6px;height:6px}</style>' : '') +
     '<button onclick="history.replaceState(null,\'\',\'/shop/test/configure/pending\');' +
     'this.textContent=\'Changing\';setTimeout(()=>{history.replaceState(null,\'\',\'/shop/test/configure/large\');' +
     'this.textContent=\'ConfirmedOK\'},2600)">SelectSize</button>' +
@@ -36,12 +41,15 @@ const server = createServer(async (req, res) => {
     'document.getElementById(\'price\').textContent=\'新总价\';document.getElementById(\'next\').disabled=false;' +
     'document.getElementById(\'delta\').remove();this.setAttribute(\'aria-label\',\'256 GB\')},1400)">' +
     '256&nbsp;GB<span id="delta"> + ¥1,000</span></label>' +
-    '<h2>下一组</h2><label><input id="next" type="radio" disabled>第二项</label>');
+    '<h2>下一组</h2><label><input id="next" type="radio" disabled>第二项</label>' + (hover ? hoverFixture : ''));
 });
 try {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const url = 'http://127.0.0.1:' + server.address().port + path;
+  const { chrome, flags } = extension ?
+    await prepareExtension(folder, process.argv[2], new URL('/shop/test/configure/large', url).href) :
+    { chrome: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', flags: ['--disable-extensions'] };
   await driver.start(signal);
   const permissions = await driver.inspect(signal);
   assert.ok(permissions.accessibility, '需要已授权的 CuaDriver');
@@ -52,9 +60,9 @@ try {
       if (name === 'launch_app') {
         assert.equal(++opens, 1);
         assert.deepEqual(args.urls, [url]);
-        child = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+        child = spawn(chrome,
           ['--user-data-dir=' + folder, '--no-first-run', '--no-default-browser-check',
-            '--disable-background-networking', '--disable-extensions', '--new-window', url],
+            '--disable-background-networking', ...flags, '--new-window', url],
           { stdio: 'ignore', env: { HOME: process.env.HOME, PATH: '/usr/bin:/bin' } });
         exited = once(child, 'exit');
         return { structuredContent: { pid: child.pid, bundle_id: browser.bundle, windows: [] } };
@@ -62,12 +70,13 @@ try {
       assert.ok(['get_window_state', 'list_windows', 'click'].includes(name));
       assert.equal(args.pid, child.pid);
       assert.equal(child.exitCode, null);
-      if (name === 'click') assert.ok(++clicks <= 2);
+      if (name === 'click') assert.ok(++clicks <= (hover ? 7 : 2));
       if (name === 'get_window_state') firstRead ??= Date.now();
       return driver.call(name, args, stop);
     },
   };
-  runtime = new CodeMode({ driver: isolated, inputCheck: new InputCheck(), mode: 'web', fast: true, url,
+  const inputCheck = new InputCheck();
+  runtime = new CodeMode({ driver: isolated, inputCheck, mode: 'web', fast: true, url,
     canSee: permissions.screen_recording, webOptions: { resolve: async () => browser, primeChrome } });
   const run = async (script, expected) => {
     const r = await runtime.execute(script, signal);
@@ -103,7 +112,26 @@ try {
   await run(select(after.choices[0].options[0].ref), /already_selected/);
   assert.deepEqual([loads, opens, clicks], [1, 1, 2]);
   console.log('PASS Chrome 慢加载、连续改址、屏外选配、延迟回读与重复点击保护', { elapsed, loads, opens, clicks });
+  if (hover) {
+    if (extension) verifyCover = await checkExtension(runtime.webWindow.lease, source, signal, isolated, inputCheck);
+    await checkHover(async (script, expected) => {
+      const r = await runtime.execute(script, signal);
+      assert.ok(!r.isError && r.content[0].text.includes(expected), r.content[0].text);
+      assert.equal(runtime.webWindow.lease.pid, child.pid);
+      assert.equal(runtime.pendingVerification, false);
+      if (script.includes('web.hover')) assert.equal(r.details.calls.filter(x => x === 'window_hover').length, 1);
+      return r;
+    }, permissions.screen_recording);
+    assert.deepEqual([loads, opens, clicks], [1, 1, permissions.screen_recording ? 7 : 5]);
+    if (extension) {
+      await verifyCover();
+      verifyCover = undefined;
+      console.log('PASS Chrome for Testing 扩展、重叠窗口隔离、后台悬停与 125% 缩放，浏览器未激活，指针位置未变');
+    }
+    console.log('PASS Chrome 级联悬停、延迟菜单和行内操作，截图可用时验证提示、卡片和纯画面按钮', { clicks });
+  }
 } finally {
+  await verifyCover?.().catch(() => {});
   runtime?.close();
   if (child?.pid && child.exitCode == null) { child.kill('SIGTERM'); await exited; }
   await driver.close();

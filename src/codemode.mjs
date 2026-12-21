@@ -112,7 +112,8 @@ export class CodeMode {
     return {
       name: 'run_script', label: 'PTC CodeMode', executionMode: 'sequential',
       description: '唯一操作入口。Pi CodeMode async JS 函数体，await 调用并 return 证据，截图自动附上。' +
-        (this.browser ? '网页右键用 return await web.rightClick(ref) 或 web.rightClick({x,y})，回读 contextMenu。' :
+        (this.delegation?.readOnly ? '本次只读，不能发送悬停、点击或输入操作。' :
+          this.browser ? '网页悬停展开用 return await web.hover(ref) 或 web.hover({x,y})，核对 hover.items 和截图。网页右键用 return await web.rightClick(ref) 或 web.rightClick({x,y})，回读 contextMenu。' :
           '窗口右键用 await cua("right_click",{...w,element_token})，再回读窗口。') +
         (this.compare ? '列表比较一次 return await screen.scan({pages:屏数})，未绑定窗口则同时填 pid、window_id。' :
           this.visualPlan === 'find' ? '在列表中查找用 return await screen.scan({pid,window_id,find:"完整名称"})。用户要求打开条目时一并加 open:true。' : ''),
@@ -182,7 +183,8 @@ export class CodeMode {
         let raw;
         try {
           const data = await retryRead(name, async () => {
-            raw = await this.driver.call(name, args, subSignal);
+            raw = name === 'window_hover' ? await this.inputCheck.hover(args, subSignal) :
+              await this.driver.call(name, args, subSignal);
             const body = raw.structuredContent;
             if (write && (body?.self_activation_suppressed === false || body?.route === 'global_input' || body?.user_disturbance ||
                 body?.delivery?.mode === 'foreground' || body?.refusal?.code === 'user_busy' || body?.error?.code === 'user_busy')) {
@@ -326,7 +328,7 @@ export class CodeMode {
           }
           operations.push(isResume ? 'resume' : isPick ? 'attach' : isSearch ? 'search' : name === 'read' && arg?.query ? 'find' :
             name === 'open' && this.browser.started ? 'read' : name);
-          if (name === 'read' && this.webWindow.following) arg = { ...arg, shot: true };
+          if (name === 'read' && (this.webWindow.following || this.webWindow.hover)) arg = { ...arg, shot: true };
           let result;
           try {
             result = await this.browser.invoke(name, arg, invoke, subSignal);
@@ -373,9 +375,17 @@ export class CodeMode {
             menuMessage = menu ? (menu.kind === 'browser' ? '浏览器菜单' : '网页菜单') +
               (menu.items.length ? ' · ' + menu.items.length + ' 个可用选项' : ' · 暂无可用选项') : '暂未识别到右键菜单';
             menuEvidence = { contextMenu: menu, notice: result.notice };
+          } else if (name === 'hover') {
+            const { items = [], text = [] } = result.hover || {};
+            const points = items.filter(item => item.kind === 'text').length;
+            const changes = [items.length > points && (items.length - points) + ' 个控件',
+              points && points + ' 个文字定位点'].filter(Boolean);
+            menuMessage = changes.length ? '悬停后新增 ' + changes.join('和') :
+              text.length ? '悬停后出现新文字' : result.notice || '悬停后未识别到新增内容';
+            menuEvidence = { hover: result.hover, notice: result.notice };
           } else if (name === 'dismissMenu') menuMessage = result.notice ? '未确认菜单关闭' : '右键菜单已关闭';
           else if (result.inspectorOpen && operations.includes('click')) menuMessage = '已检测到开发者工具';
-          if (name === 'rightClick' || name === 'dismissMenu') {
+          if (name === 'rightClick' || name === 'dismissMenu' || name === 'hover') {
             trace.push('read');
             operations.push('read');
           }
@@ -459,7 +469,7 @@ export class CodeMode {
     if (this.browser) {
       if (!this.delegation?.readOnly) globals.push({ name: 'web.choose', execute: (ref, ctx) => act('choose', ref, ctx.signal) });
       for (const name of web) {
-        if (name === 'click' || name === 'rightClick') {
+        if (name === 'click' || name === 'rightClick' || name === 'hover') {
           globals.push({ name: 'web.' + name, spread: true, execute: (args, ctx) => {
             let [target, options] = args;
             if (args.length > 1) {
@@ -467,7 +477,7 @@ export class CodeMode {
                 target = { x: target, y: options };
               } else if (args.length === 2 && typeof target === 'string' && options && typeof options === 'object') {
                 target = { ...options, ref: target };
-              } else throw new Error('请传入单个 ref 或 {x,y,button} 点击参数。');
+              } else throw new Error('请传入单个 ref 或 {x,y} 网页坐标。');
             }
             return act(name, target, ctx.signal);
           } });

@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+resources="$(cd "$(/usr/bin/dirname "$0")" && pwd)"
+exec /usr/bin/env -i PATH=/usr/bin:/bin "$resources/../Helpers/node" "$resources/engine/bin/chrome-hover-host.mjs" "$@"

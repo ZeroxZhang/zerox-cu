@@ -13,6 +13,8 @@ export function pageSummary(state) {
   return {
     ...state.page, ...(state.page?.url && { url: clean(state.page.url) }),
     ...(state.page?.title && { title: clean(state.page.title) }),
+    ...(state.hover && { hover: state.hover }),
+    ...(state.hoverTargets?.length && { hoverTargets: state.hoverTargets }),
     ...(state.contextMenu && { contextMenu: state.contextMenu }),
     ...(state.notice && { notice: state.notice }),
     ...(state.find && { find: { scope: state.find.scope, matches: state.find.matches, partial: state.find.partial } }),
@@ -33,9 +35,13 @@ function viewKey(state) {
 
 // 在记录步骤之前识别按键，避免右键被当作左键执行或保存。
 export function clickMethod(name, arg) {
-  if (name !== 'click' && name !== 'rightClick') return name;
+  if (!['click', 'rightClick', 'hover'].includes(name)) return name;
   if (arg?.foreground || arg?.foreground_fallback || arg?.locked_input ||
-      (arg?.delivery_mode != null && arg.delivery_mode !== 'background')) throw new Error('仅允许后台点击。');
+      (arg?.delivery_mode != null && arg.delivery_mode !== 'background')) throw new Error('仅允许后台指针操作。');
+  if (name === 'hover') {
+    if (arg?.button != null || arg?.scope != null || arg?.target != null) throw new Error('悬停不能指定按键或切换窗口。');
+    return name;
+  }
   const button = arg?.button ?? (name === 'rightClick' ? 'right' : 'left');
   if (button === 'right') return 'rightClick';
   if (name === 'click' && button === 'left') return 'click';
@@ -105,11 +111,12 @@ export class Browser {
     let prior, priorURL, changes = 0, stableSince = 0;
     const choosing = transition?.choice && transition.status === 'sent';
     const skipped = transition?.choice && !choosing;
-    let settling = !!choosing, headerOnly = false;
+    const hovering = transition?.type === 'hover';
+    let settling = !!choosing || (hovering && !transition.notice), headerOnly = false, appeared;
     const started = Date.now();
     for (let n = 0; ; n++) {
       // 首次确认导航和空白页轮询只读 AX，画面稳定时再截取并裁剪网页。
-      const probe = transition && !skipped && (n === 0 || settling || headerOnly);
+      const probe = transition && !transition.notice && !skipped && (n === 0 || settling || headerOnly);
       const state = await call('get_browser_state', probe ? { ...opts, include_screenshot: false } : opts);
       const key = viewKey(state);
       const empty = !state.page?.url || state.page.url === 'about:blank' || (state.emptyDocument ?? (full &&
@@ -137,6 +144,17 @@ export class Browser {
         priorURL = state.page?.url;
         continue;
       }
+      // 菜单常在悬停几百毫秒后才挂载到页尾，首屏标题与网址都可能不变。
+      // 看到新内容就尽快截取下一帧。有些菜单停留很短，回读期间消失的选项不再提供引用。
+      if (hovering && settling) {
+        const elapsed = Date.now() - started;
+        const { items = [], text = [] } = state.hover || {};
+        if (items.length || text.length) appeared = [...new Set([...items.map(i => i.name), ...text])].slice(0, 16);
+        settling = n < 7 && elapsed < 2000 && !appeared;
+        if (settling) await delay([90, 140, 220, 300, 360, 450, 480][n], undefined, { signal });
+        else if (appeared && elapsed < 150) await delay(150 - elapsed, undefined, { signal });
+        continue;
+      }
       // 选中标志、依赖选项和正文可能分批更新。只轮询原页面，稳定后再取一次截图，绝不重发点击。
       if (choosing && !noEvidence && n < 10 && Date.now() - started < 5500) {
         const elapsed = Date.now() - started;
@@ -158,7 +176,7 @@ export class Browser {
       if (noEvidence || changedURL || (n < 5 && ((full && empty && !state.contextMenu) || (state.missingFrame && n < 2) ||
           (transition?.type === 'rightClick' && !state.contextMenu && n < 3) ||
           (transition?.type === 'inspect' && !state.page?.inspectorOpen) ||
-          (transition && !skipped && (prior !== key || (unchanged && n < 3)))))) {
+          (transition && !hovering && !skipped && (prior !== key || (unchanged && n < 3)))))) {
         prior = key;
         priorURL = state.page?.url;
         if (noEvidence && state.emptyDocument) opts.include_screenshot = true;
@@ -191,10 +209,21 @@ export class Browser {
         if (choosing && prior !== key) summary.notice ??= '页面内容还在更新。核对当前选项和正文，必要时只回读，不要重发点击。';
       }
       this.progress.observe(state, summary, transition);
+      // 悬停没有发出或浮层在回读中消失时，上一帧的坐标可能落到底层页面。
+      // 在重新取得快照或再次悬停前，拒绝直接跟随的点击，包括已排队的操作。
+      this.lostHover = hovering && (!!transition.notice || !summary.hover);
+      if (hovering && !summary.hover?.items?.length && !summary.hover?.text?.length) {
+        if (appeared && summary.hover) {
+          this.lostHover = true;
+          summary.hover.disappeared = appeared;
+          summary.notice ??= '悬停时出现过新内容，最新画面中已消失。需要选择时重新悬停，不能按原位置点击。';
+        } else summary.notice ??= transition.notice || '悬停后未识别到新增控件或文字。请核对最新截图，勿把悬停当成已展开，也不要盲点入口。';
+      }
       if (state.contextMenu?.kind === 'browser' && !state.contextMenu.items.length) summary.notice = '已打开浏览器菜单，当前没有可用选项。可用 web.dismissMenu() 关闭菜单。';
       else if (transition?.type === 'rightClick' && !state.contextMenu) summary.notice ??= '右键已发送，暂未识别到菜单。请核对画面和页面内容，不要直接重复点击。';
       else if (transition?.type === 'inspect' && !state.page?.inspectorOpen) summary.notice = '已选择检查，尚未确认开发者工具打开。';
-      else if ((full && unchanged) || state.waiting) summary.notice ??= '未观测到导航或首屏变化，先检查是否打开了新标签或出现弹窗，避免重复操作。';
+      else if ((full && unchanged) || state.waiting) summary.notice ??= '未观测到导航或首屏变化，先检查是否打开了新标签或出现弹窗，避免重复操作。' +
+        (transition?.type === 'click' && !transition.choice ? '如果入口是下拉菜单或隐藏操作，可用 web.hover(最新ref) 核对。' : '');
       const { notice, lastChoice, ...rest } = summary;
       // 只保留核对过程所需的简短记录。旧控件引用不能再次操作。
       const recentClicks = this.choiceLog.map(x => ({ ...x, name: x.name.slice(0, 48) }));
@@ -215,37 +244,38 @@ export class Browser {
       return this.read({ shot: true }, call, signal);
     }
     if (name === 'read') return this.read(arg, call, signal);
+    if (this.lostHover && (name === 'click' || name === 'rightClick')) {
+      throw new Error('悬停未发送或浮层已消失，本次点击未发送。请重新悬停或回读页面核对目标。');
+    }
     const target = { ...this.target };
     let result;
     if (name === 'go') {
       const url = httpUrl(arg, this.location || this.url);
       result = await call('browser_navigate', { ...target, url });
-    } else if (name === 'click' || name === 'rightClick') {
-      if (arg?.ref != null && (typeof arg.ref !== 'string' || !arg.ref || arg.x != null || arg.y != null)) {
+    } else if (name === 'click' || name === 'rightClick' || name === 'hover') {
+      if (arg === '' || (arg?.ref != null && (typeof arg.ref !== 'string' || !arg.ref || arg.x != null || arg.y != null))) {
         throw new Error('请提供一个网页引用或一对截图坐标，不能混用。');
       }
       const pos = typeof arg === 'string' ? { ref: arg } : arg?.ref ? { ref: arg.ref } : toCSS(this.shot, arg || {});
-      result = await call(name === 'rightClick' ? 'browser_right_click' : 'browser_click',
-        { ...target, ...pos, delivery_mode: 'background' });
+      const method = name === 'hover' ? 'browser_pointer' : name === 'rightClick' ? 'browser_right_click' : 'browser_click';
+      result = await call(method, { ...target, ...pos, ...(name === 'hover' && { action: 'hover' }), delivery_mode: 'background' });
     } else if (name === 'dismissMenu') {
       result = await call('browser_dismiss_menu', target);
     } else if (name === 'type') {
       result = await call('browser_type', { ...target, ref: arg.ref, text: arg.text, replace: arg.replace !== false });
     } else if (name === 'scroll') {
       result = await call('browser_pointer', { ...target, action: 'scroll', x: 400, y: 350, delta_y: Number(arg) });
-    } else if (name === 'hover') {
-      result = await call('browser_pointer', { ...target, action: 'hover', ref: arg });
     } else {
       throw new Error('未知网页操作。');
     }
     const wantsNavigation = name === 'go' || name === 'click' || (name === 'type' && arg?.text?.endsWith('\n'));
-    const menu = name === 'rightClick' || name === 'dismissMenu';
-    this.transition = menu ? { type: name } : result.status === 'inspect' ? { type: 'inspect' } :
+    const autoRead = name === 'rightClick' || name === 'dismissMenu' || name === 'hover';
+    this.transition = autoRead ? { type: name, notice: result.notice } : result.status === 'inspect' ? { type: 'inspect' } :
       wantsNavigation ? { type: name, previous: this.key, status: result.status, choice: result.choice, observation: result.observation } : null;
     this.shot = null;
     const pause = this.fast ? (wantsNavigation ? 90 : 65) : (wantsNavigation ? 460 : 230);
     await delay(pause, undefined, { signal });
-    if (menu) return this.read({ shot: true }, call, signal);
+    if (autoRead) return this.read({ shot: true }, call, signal);
     return { status: result.status, url: result.url, effect: result.effect, dialog: result.dialog };
   }
 }

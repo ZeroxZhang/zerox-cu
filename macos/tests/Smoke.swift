@@ -2,12 +2,45 @@ import Foundation
 
 // 不访问桌面或外部 API，专门覆盖图形桥接和可见状态转换。
 @main struct Smoke {
+    static func checkChromeHover() throws {
+        let files = FileManager.default
+        let temp = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? files.removeItem(at: temp) }
+        let resources = temp.appendingPathComponent("Test.app/Contents/Resources")
+        let setup = ChromeHover(resources: resources, support: temp.appendingPathComponent("support"))
+        try files.createDirectory(at: resources, withIntermediateDirectories: true)
+        try files.copyItem(at: URL(fileURLWithPath: "macos/resources/ChromeHover"),
+                           to: resources.appendingPathComponent("ChromeHover"))
+        let host = resources.appendingPathComponent("ChromeHoverHost")
+        try files.copyItem(at: URL(fileURLWithPath: "macos/resources/ChromeHoverHost"), to: host)
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: host.path)
+        precondition(!files.fileExists(atPath: setup.registration.path))
+        let folder = try setup.prepare()
+        let again = try setup.prepare()
+        precondition(folder == again && files.fileExists(atPath: folder.appendingPathComponent("worker.js").path))
+        let config = try JSONSerialization.jsonObject(with: Data(contentsOf: setup.registration)) as? [String: Any]
+        precondition(config?["path"] as? String == host.path)
+        precondition(config?["allowed_origins"] as? [String] == ["chrome-extension://blfiffgnogajjpjacajgphglckgnhdni/"])
+        try setup.unregister()
+        precondition(!files.fileExists(atPath: setup.registration.path))
+        let other = Data("{}".utf8)
+        try other.write(to: setup.registration)
+        do { _ = try setup.prepare(); preconditionFailure("不应覆盖其他注册") }
+        catch CocoaError.fileWriteFileExists {}
+        do { try setup.unregister(); preconditionFailure("不应删除其他注册") }
+        catch CocoaError.fileWriteFileExists {}
+        let preserved = try Data(contentsOf: setup.registration)
+        precondition(preserved == other)
+    }
+
     static func main() throws {
         try checkAgentFlow()
+        try checkChromeHover()
         let tools = Data(#"[{"id":"web_rightClick_read","mode":"web","steps":["rightClick"],"builtIn":true},{"id":"desktop_click_read","mode":"desktop","steps":["click"]}]"#.utf8)
         let recipes = try JSONDecoder().decode([Recipe].self, from: tools)
         precondition(recipes.first?.builtIn == true && recipes.last?.builtIn == nil)
         precondition(actionTitle(["rightClick", "read"]) == "右键点击 → 读取网页")
+        precondition(actionTitle(["hover", "read"]) == "悬停 → 读取网页")
         precondition(actionTitle(["right_click", "get_window_state"]) == "右键点击 → 读取窗口")
         let picture = String(repeating: "AA", count: 75000)
         let json = "{\"type\":\"phase\",\"message\":\"正在检查 📸\"}\n" +

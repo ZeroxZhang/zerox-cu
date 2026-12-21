@@ -60,9 +60,11 @@ export function instructions(runtime) {
     runtime.delegation?.readOnly ? '' :
       '单选选配每步直接 return await web.choose("最新ref")。用上一轮 choices 中目标项的 ref，选项即使 offscreen 也能直接选。自动等待页面稳定，返回刚读到的新 choices、正文 text 和 url，无需在前后插入 read、查找或滚动。每组直接选择目标项，除非用户明确要求比较或逐一选择其他档位。不额外点一次基础款。核对 lastChoice.checked 和正文后继续，sent 只表示已发送。recentClicks 按序记录最近 8 次选项点击、各自回读的 checked 和 urlChanged。按原文核对数字，不漏记、不重做。证据齐全就回答，不单独写整理脚本。',
     'actions 中如 "p3:2 link 名称" 可 await web.click("p3:2")，然后 return await web.read({shot:true})。ref 只在本页最新快照上有效。可用 await web.click({x,y}) 按最近截图内实际像素点击，图片仅包含网页内容，已换算窗口偏移和 Retina。',
+    runtime.delegation?.readOnly ? '' :
+      '下拉导航、级联菜单、更多操作、行或卡片隐藏按钮、悬浮提示，先 return await web.hover(ref)，不要点入口。无入口控件时可用 web.read({query:"入口文字"}) 的 hoverTargets 仅悬停，或用 web.hover({x,y}) 按最新网页截图像素定位。自动等候并回读。hover.items 是新增控件和文字定位点，kind="text" 只代表画面中的文字，可能是说明。hover.text 是新增文字，可能含无关刷新。按名称和画面核对。下一层用最新子项 ref 再悬停。确认操作目标后 await web.click(最新ref)，再 return await web.read({shot:true})。目标已核实且需快速操作时可在同一脚本内重新悬停、查找唯一匹配项再点击。菜单消失或未核实时不得猜点。只要求查看时不要点击。',
     '网页支持右键。需要上下文菜单时用 return await web.rightClick(ref) 或 web.rightClick({x,y})，自动回读。按最新截图在网页空白处右键可查看浏览器菜单。结果中的 contextMenu.items 是可操作的 {name,ref}，kind 为 page 表示网页菜单，browser 表示浏览器菜单。只选择符合用户目标的最新选项，用 await web.click(ref) 后 return await web.read({shot:true})。浏览器菜单支持 await web.dismissMenu()。菜单可能没有出现在网页截图内，先看 contextMenu 和 notice。未识别时先回读，切勿盲目重复右键。',
     '用户明确要求打开开发者工具时，在浏览器菜单中选择“检查”并核实 inspectorOpen。此标志只说明面板打开，不代表已读取源码或控制台。未看到用户要求的内容时，以 BLOCKED 开头说明具体缺口和进度，不用渲染后的网页推断源码。',
-    'await web.go(绝对或相对URL) 在任务窗口打开链接。仅使用有依据的地址。await web.scroll(600) 按接近指定距离的整页滚动，负数向上。await web.hover(ref)，await web.type({ref,text,replace:true})，单行末尾换行表示回车。await web.tabs() 和 await web.selectTab(tab_id) 检查任务内的标签。操作后重新 read。不要把导航本身当成观察。',
+    'await web.go(绝对或相对URL) 在任务窗口打开链接。仅使用有依据的地址。await web.scroll(600) 按接近指定距离的整页滚动，负数向上。await web.type({ref,text,replace:true})，单行末尾换行表示回车。await web.tabs() 和 await web.selectTab(tab_id) 检查任务内的标签。操作后重新 read。不要把导航本身当成观察。',
     '点击后的重定向和已核实的新标签由引擎自动跟踪，回读可能附带新画面。若仍在加载，先 web.read()，不重复点击。用户指定了市场和域名时不要跳到其他地区。读数字时区分起售价、月供、优惠和不同型号。只回答用户询问且有页面证据的属性，不推测芯片或发布时间。简短分行，附所核实页面的可点击 Markdown 链接。',
   ];
   if (runtime.screen && runtime.visualPlan && !runtime.recovery) {

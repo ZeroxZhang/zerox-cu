@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import WebKit
 
 // 一次任务一个进程。网址只从启动管道接收，不出现在参数、偏好设置或磁盘历史中。
@@ -9,10 +10,56 @@ func pageURL(_ raw: String) -> URL? {
     return value
 }
 
+// WebKit 在窗口失去键盘焦点后会忽略鼠标移动。只在本进程投递时通知视图，
+// 不调用 makeKey、activate、orderFront，也不改变系统的指针和键盘接收者。
+@MainActor final class TaskWindow: NSWindow {
+    private var trackingHover = false
+    override var isKeyWindow: Bool { trackingHover || super.isKeyWindow }
+
+    func track(_ send: @escaping () -> Void) {
+        if super.isKeyWindow { send(); return }
+        guard !trackingHover else { return }
+        trackingHover = true
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: self)
+        // 给 WebKit 一轮时间将窗口状态传到网页进程，再投递一次移动。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [self] in
+            send()
+            trackingHover = false
+            if !isKeyWindow { NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: self) }
+        }
+    }
+}
+
+// 独立窗口自己的 AXValue 接收点。没有文本编辑器，不能向网页或地址栏打字。
+// 当网页在读取和投递之间切换时，不能把旧菜单的位置发送到新页面。
+struct HoverRequest: Decodable {
+    let window: Int
+    let addressHash: String
+    let width, height, x, y: Double
+}
+
+@MainActor final class HoverControl: NSView {
+    var move: ((HoverRequest) -> Bool)?
+    private var last = ""
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .textArea }
+    override func accessibilityValue() -> Any? { last }
+    override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+        selector == #selector(setAccessibilityValue(_:)) || super.isAccessibilitySelectorAllowed(selector)
+    }
+    override func setAccessibilityValue(_ value: Any?) {
+        guard let raw = value as? String, raw.utf8.count <= 320,
+              let request = try? JSONDecoder().decode(HoverRequest.self, from: Data(raw.utf8)),
+              move?(request) == true else { return }
+        last = raw
+    }
+}
+
 @MainActor final class TaskBrowser: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 750),
+    let window = TaskWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 750),
                           styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
     let address = NSTextField()
+    let hover = HoverControl()
     let status = NSTextField(labelWithString: "正在载入网页…")
     let web: WKWebView
     let start: URL
@@ -50,6 +97,9 @@ func pageURL(_ raw: String) -> URL? {
         let bar = NSStackView(views: [back, address, submit])
         bar.orientation = .horizontal
         bar.spacing = 8
+        hover.setAccessibilityIdentifier("zerox-cu.hover")
+        hover.setAccessibilityLabel("网页悬停位置")
+        hover.move = { [weak self] fields in self?.movePointer(fields) ?? false }
         status.font = .systemFont(ofSize: 11)
         status.textColor = .secondaryLabelColor
         status.lineBreakMode = .byTruncatingTail
@@ -57,7 +107,7 @@ func pageURL(_ raw: String) -> URL? {
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
         guard let content = window.contentView else { exit(1) }
-        for view in [bar, web, status] {
+        for view in [bar, hover, web, status] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
@@ -70,12 +120,44 @@ func pageURL(_ raw: String) -> URL? {
             web.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             web.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -4),
             status.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
-            status.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
+            status.trailingAnchor.constraint(equalTo: hover.leadingAnchor),
+            hover.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
+            hover.widthAnchor.constraint(equalToConstant: 16),
+            hover.heightAnchor.constraint(equalToConstant: 16),
+            hover.centerYAnchor.constraint(equalTo: status.centerYAnchor),
             status.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -4)
         ])
         window.center()
         window.orderBack(nil)
         web.load(URLRequest(url: start))
+    }
+
+    func movePointer(_ request: HoverRequest) -> Bool {
+        let point = NSPoint(x: request.x, y: request.y)
+        guard let url = web.url, request.window == window.windowNumber,
+              SHA256.hash(data: Data(url.absoluteString.utf8)).map({ String(format: "%02x", $0) }).joined() == request.addressHash,
+              abs(request.width - web.bounds.width) <= 1, abs(request.height - web.bounds.height) <= 1,
+              window.isVisible, !window.isMiniaturized, !NSApp.isHidden, web.visibleRect.contains(point) else { return false }
+        let frame = web.frame
+        window.track { [self] in
+            let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+            guard web.url == url, web.frame == frame, window.isVisible, !window.isMiniaturized,
+                  session?["CGSSessionScreenIsLocked"] as? Bool != true,
+                  !NSApp.isHidden, window.attachedSheet == nil, web.visibleRect.contains(point) else { return }
+            let location = web.convert(point, to: nil)
+            guard let event = NSEvent.mouseEvent(with: .mouseMoved, location: location, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 0, pressure: 0) else { return }
+            // WKWebView 把鼠标跟踪交给 trackingArea 的 owner，直接调用视图的 mouseMoved 不会通知网页。
+            let selector = #selector(NSResponder.mouseMoved(with:))
+            for area in web.trackingAreas where area.options.contains(.mouseMoved) {
+                if let owner = area.owner as? NSObject, owner.responds(to: selector) {
+                    owner.perform(selector, with: event)
+                    break
+                }
+            }
+        }
+        return true
     }
 
     @objc func go() {

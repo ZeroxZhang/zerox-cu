@@ -1,8 +1,67 @@
 import SwiftUI
+import ApplicationServices
+
+private final class HoverPanelState: ObservableObject {
+    @Published var presented = false
+    @Published var status = ""
+}
+
+private struct HoverSetup: View {
+    @Environment(\.dismiss) private var dismiss
+    @Binding var status: String
+    private var setup: ChromeHover {
+        ChromeHover(resources: Bundle.main.bundleURL.appendingPathComponent("Contents/Resources"),
+                    support: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0])
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("网页悬停").font(.title2.bold())
+                Spacer()
+                Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+            Text("不需要原有登录状态时，直接选「独立后台窗口」。需要 Chrome 登录状态时，让目标窗口保持在最前，暂停操作即可。")
+            if !AXIsProcessTrusted() || !CGPreflightPostEventAccess() {
+                HStack {
+                    Text("在最前面的 Chrome 窗口悬停需要允许 zerox-cu 使用辅助功能。")
+                    Button("系统设置") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                }
+            }
+            Divider()
+            Text("Chrome 被其他窗口遮挡时也能悬停（可选）").font(.headline)
+            Text("扩展申请的调试权限范围较大。它只向你点选的标签页发送鼠标移动，Chrome 会显示调试提示。切换标签、跳转、再次点击扩展或满 10 分钟后断开。")
+            Text("1. 注册本机连接并在访达中显示扩展文件夹。此步骤不会安装扩展或更改 Chrome 设置。")
+            HStack {
+                Button("注册并显示文件夹") {
+                    do {
+                        let folder = try setup.prepare()
+                        status = "已注册，请在 Chrome 加载访达中选中的文件夹。"
+                        NSWorkspace.shared.activateFileViewerSelecting([folder])
+                    } catch { status = "注册失败，\(error.localizedDescription)" }
+                }
+                Button("取消注册") {
+                    do {
+                        try setup.unregister()
+                        status = "已取消本机注册。如已加载扩展，请在 Chrome 中移除。"
+                    } catch { status = "取消注册失败，\(error.localizedDescription)" }
+                }
+            }
+            Text("2. 打开 chrome://extensions，开启开发者模式，点「加载未打包的扩展程序」（部分版本叫「加载已解压的扩展程序」），选择上一步的文件夹。").textSelection(.enabled)
+            Text("3. 在目标标签页点一次扩展，看到 ON 后，在 zerox-cu 选择这个已打开的标签页。")
+            if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
+        }
+        .fixedSize(horizontal: false, vertical: true).frame(width: 435).padding(22)
+    }
+}
 
 struct Inspector: View {
     @ObservedObject var app: Workspace
     let page: Panel
+    @StateObject private var hoverSetup = HoverPanelState()
 
     var title: String {
         switch page {
@@ -152,6 +211,12 @@ struct Inspector: View {
                             $0 ? (app.check?.helpers == nil ? "沙箱自检通过" : "沙箱和辅助程序就绪") : "自检失败"
                         })
                         line("默认浏览器", app.browser.name)
+                        HStack {
+                            Text("Chrome 网页悬停")
+                            Spacer()
+                            Button("使用说明与后台设置…") { hoverSetup.presented = true }
+                                .sheet(isPresented: $hoverSetup.presented) { HoverSetup(status: $hoverSetup.status) }
+                        }
                         Divider()
                         HStack {
                             Text("Cua Driver").fontWeight(.medium)
@@ -264,7 +329,7 @@ struct Inspector: View {
 
     var library: some View {
         VStack(alignment: .leading, spacing: 13) {
-            Text("在任务里直接说“右键点击目标，查看菜单”即可使用内置操作。zerox-cu 也会从已核对的操作中保存可复用的步骤。")
+            Text("在任务里直接说“悬停在更多上，选择下拉菜单中的详情”或“右键点击目标，查看菜单”。zerox-cu 也会保存已核对的操作步骤，方便复用。")
                 .font(.body).foregroundStyle(.secondary).lineSpacing(3)
             if app.recipes.isEmpty {
                 Text("暂无工具。试试运行一个示例任务。").foregroundStyle(.secondary).padding(.vertical, 18)

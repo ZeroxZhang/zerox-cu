@@ -1,4 +1,4 @@
-# zerox-cu v1.5.2 Agent 接入 / Connect agents
+# zerox-cu v1.5.3 Agent 接入 / Connect agents
 
 [中文](#zh) · [English](#en) · [验收命令 / Tests](#tests) · [README](../README.md)
 
@@ -10,15 +10,15 @@
 
 ### 先接通 Codex
 
-1. 用[通用版安装包或源码](AGENT_INSTALL.md#zh)安装。打开显示 `1.5.2 (18)` 的那份 App，核对「环境检查」中的驱动和权限，在「设置 → 模型接入」选择模型，启用「允许本机 Agent 提交任务」。
+1. 用[通用版安装包或源码](AGENT_INSTALL.md#zh)安装。打开显示 `1.5.3 (21)` 的那份 App，核对「环境检查」中的驱动和权限，在「设置 → 模型接入」选择模型，启用「允许本机 Agent 提交任务」。
 2. 首次启用免确认时，在「设置 → 复制接入配置 → 免确认 → Codex · TOML」复制完整配置，90 秒内合并到本机个人 `~/.codex/config.toml`，保留 `env`，替换原 `zerox_cu` 条目，避免重复。按 [README](../README.md#agents-zh) 安装或更新 [Skill](https://learn.chatgpt.com/docs/build-skills)。如果需要逐次确认，可从「逐次确认」复制片段，或执行下方 [Codex MCP 命令](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)。将 `APP` 改为实际路径。脚本保留已有服务和 Skill，升级时检查原路径并保留本地修改。
 
 ```bash
-APP="$HOME/Applications/zerox-cu-1.5.2.app"
+APP="$HOME/Applications/zerox-cu-1.5.3.app"
 BIN="$APP/Contents/MacOS/zerox-cu"
 SKILL="$HOME/.agents/skills/zerox-cu"
-if [ -x "$BIN" ] && [ "$(plutil -extract CFBundleShortVersionString raw -o - "$APP/Contents/Info.plist")" = "1.5.2" ] &&
-   [ "$(plutil -extract CFBundleVersion raw -o - "$APP/Contents/Info.plist")" = "18" ]; then
+if [ -x "$BIN" ] && [ "$(plutil -extract CFBundleShortVersionString raw -o - "$APP/Contents/Info.plist")" = "1.5.3" ] &&
+   [ "$(plutil -extract CFBundleVersion raw -o - "$APP/Contents/Info.plist")" = "21" ]; then
   if codex mcp list >/dev/null; then
     if ! codex mcp get zerox_cu >/dev/null 2>&1; then
       codex mcp add zerox_cu -- "$BIN" mcp
@@ -29,7 +29,7 @@ if [ -x "$BIN" ] && [ "$(plutil -extract CFBundleShortVersionString raw -o - "$A
     fi
   fi
 else
-  echo "Check APP path, version 1.5.2 and build 18" >&2
+  echo "Check APP path, version 1.5.3 and build 21" >&2
 fi
 ```
 
@@ -110,6 +110,8 @@ fi
 
 当网页提供可核实的单选框或复选框时，执行记录会显示选项统计和操作后的回读。通过控件引用操作时，已选中的单选项会跳过。同一项点击后仍明确未选中且网页未变时，不会反复点击。选项身份不明确时不猜测目标。连续查空、反复读到相同内容或来回滚动时，执行器会提示换方法。持续没有新证据时会限制后续操作。收到 `partial` 时报告已核实部分和缺口，查无匹配或内容截断都不能证明选项不存在。
 
+要查看或选择悬停后才显示的内容，在 `task` 中说明入口、目标和停止位置，例如「悬停在创建上，列出可见的选项，不点击任何一项」。悬停会触发网页事件，只有获得相应操作授权时才设置 `readOnly: false`。如果只获准查看，明确禁止点击和提交。没有原登录态要求时可用 `browser: "isolated"`。使用 Chrome 时让目标窗口保持在最前并暂停操作，或由用户在目标标签上启用可选后台悬停扩展，从已打开的标签页中选择该页。扩展不会自动跟到其他标签或新页面。出现文字只说明页面有变化，点击后应核实目标页或控件状态。
+
 比较两次任务时，取各自终态的 `progress.elapsedMs`、`progress.steps` 和 `progress.calls`，并列出各自的 `status`。一步脚本可以执行多次读取和操作。另记主 Agent 从提交到收到终态的耗时，它还包含排队、确认和轮询延迟。比较时保持相同的起点、模型、档位和验收条件，追问另计。
 
 系统浏览器暂时只有空白页或读不到内容时，zerox-cu 会在原窗口等候并重读，通常最多等待约 20 秒。新建的 Chrome 窗口只有一个选中的标签，且地址栏的站点和路径与起点相符，但浏览器仍未提供网页区域时，等待上限延长到约 60 秒。地址栏只用于判断是否继续等候。延长等待后，直到首次回读完成，单个目标标签和实际网页的完整网址都必须与起点相符。新建的任务窗口里，如果选项切换后地址发生变化，应用会核对窗口、标签、来源和页面内容。能确认仍是同一任务页面时，重新获取控件和截图再继续。如果页面标题、所属分组或地址变化后不能再确认原目标，应用会停止回读。用户选定的已有标签页仍按原目标核对。不要在执行时切换或操作目标页。
@@ -132,7 +134,7 @@ Run the agent client and zerox-cu on the same Mac. The calling agent keeps its o
 
 ### Connect Codex first
 
-[Install v1.5.2 (build 18)](AGENT_INSTALL.md#en), enable “允许本机 Agent 提交任务” in Settings and follow [the README steps](../README.md#agents-en) for automatic approval or the [commands above](#zh) for a new manual connection. Set `APP` to that exact bundle, check CuaDriver permissions in Environment Check and select a model in Settings. Check for an existing entry with `codex mcp get zerox_cu >/dev/null 2>&1` before adding one. Preserve other settings and any changes to existing skills. See [Codex MCP](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) and [skills](https://learn.chatgpt.com/docs/build-skills).
+[Install v1.5.3 (build 21)](AGENT_INSTALL.md#en), enable “允许本机 Agent 提交任务” in Settings and follow [the README steps](../README.md#agents-en) for automatic approval or the [commands above](#zh) for a new manual connection. Set `APP` to that exact bundle, check CuaDriver permissions in Environment Check and select a model in Settings. Check for an existing entry with `codex mcp get zerox_cu >/dev/null 2>&1` before adding one. Preserve other settings and any changes to existing skills. See [Codex MCP](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) and [skills](https://learn.chatgpt.com/docs/build-skills).
 
 Open a fresh conversation or restart the client. Try “$zerox-cu check the connection and report the app version, model, permissions and approvalMode without submitting a task.” Then try “$zerox-cu open https://example.com/ in an isolated window, read the main heading, and return it with evidence and my reference QA-17 from context.” QA-17 is sample input. The heading must come from the page. `approvalMode: automatic` lets paired tasks and follow-ups run directly. `manual` requires review each time. On `needs_approval`, check the `code`. For `review_task`, review the request in the app and allow or reject it. For `select_tabs`, pick the existing tabs. Supply a URL to skip tab selection.
 
@@ -177,6 +179,8 @@ For a configuration task, provide the starting URL, selection criteria, expected
 
 When radio buttons and checkboxes expose their state, the activity log shows selection counts and observed outcomes. When using control references, the executor skips selected radio buttons and avoids repeating an unsuccessful radio click while the page remains unchanged. Ambiguous controls are left untouched. Repeated empty searches, equivalent results or back-and-forth scrolling prompt a change of approach. Further actions are restricted if progress stalls. For `partial`, report verified facts and gaps. A missing match or truncated result cannot prove an option is absent.
 
+For hover-only content, specify the trigger, target and stopping point in `task`. For example, “Hover over Create and list the visible options without clicking any of them.” Hovering triggers page events and requires explicit authorization and `readOnly: false`. If the user authorized inspection alone, explicitly forbid clicks and submission. Use `browser: "isolated"` when existing logins are unnecessary. For Chrome, keep the window in front without interacting with it, or have the user enable the optional background hover extension on the target tab and select that open tab in the app. The extension disconnects on tab changes and navigation. New text can come from unrelated updates. After an authorized click, verify the resulting page or control state.
+
 To compare runs, record each terminal `status`, `progress.elapsedMs`, `progress.steps` and `progress.calls`. One script can make several reads and actions. Measure submission to terminal response separately, including queueing, approval and polling delays. Use the same starting page, model, reasoning level and success criteria. Count follow-ups separately.
 
 When the system browser is blank or content is temporarily unavailable, zerox-cu waits and reads the original window again for up to about 20 seconds. A new Chrome window can wait up to about 60 seconds if its only tab is selected, its address bar matches the starting site and path, and Chrome has yet to expose a web area. The address bar only determines whether to wait longer. Once the wait is extended, the single selected tab and the page’s full starting URL must match through the final read. If selecting an option changes the URL in a new task window, the app checks the window, tab, origin and page content. When it can verify continuity, it refreshes controls and screenshots before proceeding. If a changed title, option group or URL prevents verification of the original target, the app stops reading. Previously open tabs you selected remain bound to their targets. Avoid switching or interacting with the target during execution.
@@ -209,6 +213,10 @@ node macos/tests/codex.mjs "$APP"
 已完成 Codex 注册和 Skill 安装后，再运行 `node macos/tests/codex.mjs "$APP" --registered`，用实际配置和新会话核对安装。默认测试仅在临时目录配置服务。验证免确认时追加 `--automatic`，要求 `approvalMode: automatic`。下方 Chrome 测试需要 `/Applications/Google Chrome.app` 和已获辅助功能权限的 CuaDriver，使用独立临时配置和本机测试页，验证慢加载和动态改址时只打开一次、点击导航按钮一次，再检查屏外选项只点击一次、延迟更新的总价和关联控件能够回读、重复选择不会重复点击。测试不调用模型。
 
 After registering the server and installing the skill, use `node macos/tests/codex.mjs "$APP" --registered` to check discovery in a fresh session with your actual configuration. The default test registers a temporary server. Add `--automatic` to require `approvalMode: automatic`. The Chrome test below needs `/Applications/Google Chrome.app` and CuaDriver with Accessibility permission. It uses a temporary profile and loopback page to check one open and one navigation click across a slow load and multiple URL changes. It then checks a single offscreen radio click, the delayed price and dependent control, and suppression of a duplicate click. It makes no model calls.
+
+下方 Chrome 测试追加 `--hover` 可验证级联菜单和延迟加载。需要允许执行测试的进程使用辅助功能，并保持测试窗口在最前。录屏可用时还会验证提示和文字卡片。改用 `--extension` 时，将环境变量 `ZEROX_CU_CHROME_TEST` 指向 Google Chrome for Testing 的可执行文件。测试只在临时配置中加载扩展副本，以 125% 页面缩放检查浏览器在后台时的操作。测试期间不要移动鼠标或切换应用。
+
+Append `--hover` to the Chrome test below for nested and delayed menus. Grant Accessibility to the test process and keep its Chrome window in front. Screen Recording adds tooltip and text-card checks. To test the background path instead, set `ZEROX_CU_CHROME_TEST` to the Google Chrome for Testing executable and pass `--extension`. The test loads a copy of the extension only in a temporary profile and checks a background window at 125% zoom. Do not move the pointer or switch apps during these tests.
 
 客户端检查用通用 MCP 客户端启动 TRAE、Antigravity 和 Grok Build 的 JSON 配置，并读取状态。加上 `--agy` 时还会用本机 Antigravity CLI 读取临时配置，`--dsh` 使用 npm 全局安装的 `@deepseek-ai/dsh` 插件验证结果。这些检查不代表五款产品均已完成界面实测。`driver-session.mjs` 另测私有进程退出时是否会错误启动新实例。
 

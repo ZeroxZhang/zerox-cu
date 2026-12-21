@@ -7,8 +7,8 @@
   <key>CFBundleDisplayName</key><string>zerox-cu</string>
   <key>CFBundleExecutable</key><string>zerox-cu</string>
   <key>CFBundleIconFile</key><string>ZeroxMark</string>
-  <key>CFBundleShortVersionString</key><string>1.5.2</string>
-  <key>CFBundleVersion</key><string>18</string>
+  <key>CFBundleShortVersionString</key><string>1.5.3</string>
+  <key>CFBundleVersion</key><string>21</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>

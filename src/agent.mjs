@@ -19,12 +19,13 @@ export function resultKey(results) {
   for (const result of results) {
     for (const part of result.content) {
       if (part.type === 'image') hash.update(part.data);
-      if (part.type === 'text') hash.update(part.text.replace(/s[0-9a-f]{8}|p\d+:|bc-[a-z0-9-]+/g, '#'));
+      if (part.type === 'text') hash.update(part.text.replace(/s[0-9a-f]{8}|[phv]\d+:|bc-[a-z0-9-]+/g, '#'));
     }
   }
   return hash.digest('base64');
 }
 
+const hoverIntent = /悬停|悬浮|移入|划过|移上|下拉|hover/i;
 // 有回读只说明看过界面。用户要查的内容被明确报告为未读到时，保留进度供继续。
 function incompleteInspection(intent, answer, report) {
   if (report && report.status !== 'completed') return false;
@@ -34,6 +35,8 @@ function incompleteInspection(intent, answer, report) {
     const missing = /(?:未能?|没(?:有|能)?|无法|不能|尚未)(?:直接|实际|成功|真正)?(?:读取?|看到?|访问|获取|查看|打开)(?:到|过)?(?:本页|该页|网页|页面|完整|原始|实际|的|\s){0,6}(?:源代码|原始碼|源码)(?:内容|正文)?(?=$|[，、。！？\s,.!])/;
     if (missing.test(text) || /(?:could not|couldn't|unable to|did not|cannot|can't) (?:read|see|access|open) (?:the )?(?:page )?source\b/i.test(text)) return true;
   }
+  if (hoverIntent.test(intent) &&
+      /(?:没能|未能|无法|不能|没有|不支持|缺少)(?:自己|直接|成功|使用|执行|模拟|鼠标|完成|网页){0,3}(?:悬停|悬浮|移入|hover)|(?:could not|couldn't|unable to|cannot|can't) hover/i.test(text)) return true;
   if (!/右键|右鍵|开发者(?:工具|模式)|right[- ]click|devtools|developer tools/i.test(intent)) return false;
   return /(?:没能|未能|无法|不能|没有)(?:自己|直接|成功|使用|执行|打开|进入){0,3}(?:右键|右鍵|开发者(?:工具|模式))/.test(text) ||
     /(?:could not|couldn't|unable to|cannot|can't) (?:right[- ]click|open (?:devtools|developer tools))/i.test(text);
@@ -79,7 +82,10 @@ export async function runTask({ runtime, connection, task, intent = task, signal
         if (/^BLOCKED\b/i.test(answer)) return;
         const report = runtime.delegation ? parseReport(answer) : undefined;
         if (incompleteInspection(intent, answer, report)) {
-          if (!runtime.stats.actions && !runtime.pendingVerification && premature++ === 0 && /右键|右鍵|right[- ]click/i.test(intent)) {
+          if (runtime.browser && !runtime.delegation?.readOnly && !runtime.pendingVerification && hoverIntent.test(intent) &&
+              runtime.traces.every(step => ['open', 'read', 'tabs'].includes(step)) && premature++ === 0) {
+            agent.steer(userMessage('还没有尝试悬停。核对入口后用 return await web.hover(ref) 或 web.hover({x,y})，按 hover.items、hover.text 和最新画面核实。不要点击入口。未能确认时以 BLOCKED 开头。'));
+          } else if (!runtime.stats.actions && !runtime.pendingVerification && premature++ === 0 && /右键|右鍵|right[- ]click/i.test(intent)) {
             const method = runtime.browser ? 'web.rightClick(ref) 或 web.rightClick({x,y})' : 'cua("right_click",{...w,element_token})';
             agent.steer(userMessage('本轮尚未操作。需要右键时可用 ' + method + '。请核对目标后按原任务执行并回读。仍无法核实时以 BLOCKED 开头。'));
           }

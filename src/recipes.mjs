@@ -27,6 +27,7 @@ export function deriveRecipe(mode, trace) {
 
 // 内置操作随引擎提供，首次使用即可调用，不写入用户的模板目录。
 const builtIns = new Map([
+  deriveRecipe('web', ['hover', 'read']),
   deriveRecipe('web', ['rightClick', 'read']),
   deriveRecipe('desktop', ['right_click', 'get_window_state']),
 ].map(recipe => [recipe.id, { ...recipe, builtIn: true }]));
@@ -81,9 +82,10 @@ export class Recipes {
       const list = Array.isArray(inputs[i]) ? inputs[i] : [inputs[i]];
       if (!list.length || list.length > 64) throw new Error('每步可重复 1 到 64 次。');
       if (['rightClick', 'right_click'].includes(step) && list.length !== 1) throw new Error('右键后请先核对菜单，不能批量重复。');
+      if (step === 'hover' && list.length !== 1) throw new Error('悬停后请先核对界面，不能批量重复。');
       for (const arg of list) result = await act(step, mode === 'web' ? arg : { ...arg, ...target });
     }
-    if (recipe.steps.at(-1) === 'rightClick' && !Object.keys(read).length) return result;
+    if (['rightClick', 'hover'].includes(recipe.steps.at(-1)) && !Object.keys(read).length) return result;
     return mode === 'web' ? act('read', read) : act('get_window_state', { ...read, ...target });
   }
 }

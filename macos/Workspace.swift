@@ -85,7 +85,7 @@ enum Outcome {
 let actions = [
     "launch_app": "打开应用", "list_apps": "查找应用", "list_windows": "定位窗口",
     "get_window_state": "读取窗口", "click": "点击", "double_click": "双击", "right_click": "右键点击",
-    "scroll": "滚动", "move_cursor": "移动虚拟指针", "drag": "拖动", "press_key": "按键",
+    "scroll": "滚动", "move_cursor": "移动虚拟指针", "window_hover": "悬停网页", "drag": "拖动", "press_key": "按键",
     "hotkey": "组合键", "type_text": "输入文字", "set_value": "填写内容", "invoke_menu": "选择菜单",
     "run_steps": "连续操作", "verify_state": "验证界面", "bring_to_front": "切换窗口", "set_window_frame": "调整窗口",
     "zoom": "放大检查", "get_screen_size": "读取屏幕尺寸", "get_guide": "读取操作说明", "get_cursor_position": "定位指针",

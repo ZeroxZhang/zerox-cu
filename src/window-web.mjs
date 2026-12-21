@@ -2,9 +2,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { httpUrl, waitWindow } from './browser.mjs';
 import { cropPage, defaultBrowser, pageRect } from './system.mjs';
 import { backgroundBundle, backgroundTitle, openBackgroundWindow } from './background-web.mjs';
-import { chromeWindow } from './input.mjs';
+import { chromeWindow, windowHover } from './input.mjs';
 import { clean } from './model.mjs';
 import { ContextMenu, pageMenuItems, popupMenus } from './web-menu.mjs';
+import { HoverChanges } from './web-hover.mjs';
 import { checked, choiceRole, folded, inView, pageFacts, WebProgress } from './web-progress.mjs';
 import { mainWindows, browserControls, tabsOf, selectedTab, pageOf, label, tabTitle, windowTabs,
   readTabStrip, selectExisting, validateTabs, digest, TransitionError, PageChangedError, PageUnavailableError } from './web-tabs.mjs';
@@ -167,6 +168,7 @@ function choiceAnchors(nodes) {
 const geometry = x => x && [x.x, x.y, x.w ?? x.width, x.h ?? x.height].join(',');
 const actionable = new Set(['AXLink', 'AXButton', 'AXTextField', 'AXTextArea', 'AXMenuButton', 'AXPopUpButton',
   'AXCheckBox', 'AXRadioButton', 'AXComboBox', 'AXSlider', 'AXDisclosureTriangle', 'AXMenuItem']);
+const control = node => actionable.has(node.role) && !!node.element_token && node.enabled !== false;
 const roleName = x => ({ AXTextArea: 'textbox', AXTextField: 'textbox' })[x.role] || x.role.slice(2).toLowerCase();
 
 // 只读取选定 AXWebArea 的后代。工具栏、侧栏、其他标签和自动填充弹层都不属于这个子树。
@@ -203,7 +205,7 @@ function excerpt(text, needles, limit) {
 
 export function describePage(state, page, options, generation, nodes = contentOf(state, page)) {
   const needles = [...new Set(String(options.query || '').split('|').map(folded).filter(Boolean))];
-  const refs = [], words = [], index = new Map(), choices = [], hits = [];
+  const refs = [], words = [], index = new Map(), choices = [], hits = [], hoverTargets = [];
   const start = Math.max(0, parseInt(options.continuation, 10) || 0);
   const scoped = new Set(options.scope == null ? [] : [options.scope]);
   let seen = 0, more, heading = '', group, choiceSize = 0;
@@ -216,7 +218,7 @@ export function describePage(state, page, options, generation, nodes = contentOf
       heading = text;
       group = undefined;
     }
-    const target = actionable.has(node.role) && node.element_token && node.enabled !== false;
+    const target = control(node);
     const readable = text && (node.role === 'AXStaticText' || node.role === 'AXHeading' || node.role === 'AXImage' || target || role);
     if (!target && !readable) continue;
     if (needles.length) {
@@ -234,6 +236,11 @@ export function describePage(state, page, options, generation, nodes = contentOf
       ref = 'p' + generation + ':' + node.element_index;
       refs.push({ ref, role: roleName(node), name: name || roleName(node), visibility: inView(node, page.frame) ? 'in_viewport' : 'offscreen' });
       index.set(ref, node);
+    } else if (needles.length && !role && name && node.enabled !== false && inView(node, page.frame) && hoverTargets.length < 24) {
+      // 卡片、表格行或导航标题可能只有可见文字，没有可点击的 AX 令牌。
+      const hoverRef = 'h' + generation + ':' + position;
+      hoverTargets.push({ name: name.slice(0, 160), ref: hoverRef });
+      index.set(hoverRef, node);
     }
     if (role && name) {
       if (group?.role !== role) {
@@ -250,7 +257,7 @@ export function describePage(state, page, options, generation, nodes = contentOf
     scope: options.scope == null ? 'document' : 'control', matches: Math.max(0, seen - start),
     partial: !!(state.truncated || more || start),
   };
-  return { index, snapshot: { continuation: more }, refs, content_refs: words, choices, find,
+  return { index, snapshot: { continuation: more }, refs, content_refs: words, choices, find, hoverTargets,
     facts: pageFacts(state, page, nodes) };
 }
 
@@ -418,6 +425,7 @@ export class WebWindow {
     this.tabCount = pick.tabCount;
     this.location = href;
     this.menu = undefined;
+    this.hover = undefined;
     this.navigation = undefined;
     this.largePage = false;
     this.rect = undefined;
@@ -708,15 +716,17 @@ export class WebWindow {
     if (lease.href !== this.location || lease.tab !== this.tab) {
       this.refs.clear();
       this.rect = undefined;
+      this.hover = undefined;
       if (options.scope_ref || options.continuation) throw new RefreshPageError();
     }
     const scope = options.scope_ref ? this.refs.get(options.scope_ref) : null;
-    if (options.scope_ref && !scope) throw new Error('范围引用已过期，请重新读取。');
+    if (options.scope_ref && (!scope || scope.element_index == null)) throw new Error('范围引用已过期，请重新读取。');
     const nodes = contentOf(state, root);
     const { index, ...page } = describePage(state, root, { ...options, scope: scope?.element_index }, ++this.generation, nodes);
     if (this.menu && (lease.href !== this.location || lease.tab !== this.tab)) this.menu = undefined;
     const menuState = this.menu ? strip : state;
     const menus = popupMenus(menuState);
+    if (menus.length) this.hover = undefined;
     const contextMenu = this.menu?.describe(menuState, menus, contentOf(menuState, pageOf(menuState)), root.frame, this.generation, index);
     if (contextMenu) lease.menu = this.menu.stamp;
     if (!contextMenu && (this.menu?.kind || menus.length)) this.menu = undefined;
@@ -733,8 +743,9 @@ export class WebWindow {
     const rect = frame && pageRect(state, root);
     const image = rect && await this.crop(frame, state, rect, signal);
     this.rect = image && rect;
+    const changes = this.hover?.describe(nodes, root.frame, this.generation, index, image, !!scope);
     accept(image, lease, label(root), pageStamp(root, tabsOf(strip), nodes));
-    return { ...page, observedChoices: this.choices.observed,
+    return { ...page, ...changes, observedChoices: this.choices.observed,
       page: { url: root.url, title: label(root), ...(inspectorOpen && { inspectorOpen }) }, screenshot: this.rect,
       emptyDocument: !nodes.some(x => (actionable.has(x.role) && x.element_token && x.enabled !== false) ||
         (['AXHeading', 'AXStaticText', 'AXImage'].includes(x.role) && label(x))),
@@ -750,14 +761,18 @@ export class WebWindow {
     const hover = name === 'browser_pointer' && args.action === 'hover';
     const secondary = name === 'browser_right_click';
     const clicking = name === 'browser_click' || secondary;
-    const coordinates = clicking && !args.ref;
+    const labelRef = typeof args.ref === 'string' && args.ref.startsWith('v');
+    const coordinates = (clicking || hover) && (!args.ref || labelRef);
     const menuTarget = this.menu?.kind === 'browser' ||
       (this.menu?.kind === 'page' && name === 'browser_click' && this.refs.get(args.ref)?.role === 'AXMenuItem');
-    const { state, strip } = await this.state(call, hover || coordinates, 2000, menuTarget);
+    const { state, strip, frame: windowImage } = await this.state(call,
+      (hover && !this.isolated && !this.chrome) || coordinates, 2000, menuTarget);
     const page = pageOf(state);
     if (!page || (this.following && page.url !== this.location && this.navigation.link === page.url)) throw new RefreshPageError();
     this.validate(strip, page, false, state);
     const w = this.w;
+    const hovering = this.hover;
+    if (name === 'browser_navigate' || (name === 'browser_tabs' && args.tabId)) this.hover = undefined;
     const menus = popupMenus(state);
     if ((menus.length || this.menu?.kind === 'browser' || name === 'browser_dismiss_menu') &&
         !(name === 'browser_tabs' && !args.tabId)) {
@@ -827,6 +842,14 @@ export class WebWindow {
       const nodes = contentOf(state, page);
       const id = old && fingerprint(old);
       let fresh = old && nodes.find(x => x.element_index === old.element_index && fingerprint(x) === id);
+      const hoverOnly = typeof args.ref === 'string' && args.ref.startsWith('h');
+      // 实时列表会增删行，导致同一入口的 AX 序号变化。仅悬停允许用唯一同名同位置的入口重新定位。
+      if (hoverOnly || labelRef || (hover && old && label(old) && !fresh)) {
+        if (!hover && !(labelRef && name === 'browser_click')) throw new Error('请使用适用于此操作的网页控件。该引用只可用于悬停或定位。');
+        if (labelRef && !hovering?.targets.has(old)) throw new RefreshPageError();
+        const matches = old && nodes.filter(x => fingerprint(x) === id && geometry(x.frame) === geometry(old.frame));
+        fresh = matches?.length === 1 ? matches[0] : undefined;
+      }
       // 页面异步填充会使后面的 AX 序号整体移动。只为唯一的同名同地址链接换用本次读取的新令牌。
       if (!fresh && clicking && old?.role === 'AXLink' && /^https?:\/\//i.test(old.url)) {
         const matches = nodes.filter(x => x.role === 'AXLink' && fingerprint(x) === id);
@@ -865,30 +888,42 @@ export class WebWindow {
           return { status: 'unchanged_choice', choice, observation };
         }
       }
-      if (!fresh?.element_token || fresh.enabled === false) throw new Error('网页控件已经变化。请重新 web.read()，使用新引用。');
+      if (hovering?.targets.has(old) && (!fresh || fresh.enabled === false || (!labelRef && !hoverOnly && !fresh.element_token))) {
+        throw new RefreshPageError();
+      }
+      if (!fresh || (!hoverOnly && !labelRef && !fresh.element_token) || fresh.enabled === false) throw new Error('网页控件已经变化。请重新 web.read()，使用新引用。');
+      if (hovering && !hovering.matches(nodes, page.frame, old, fresh)) throw new RefreshPageError();
       frame = fresh.frame;
       if (frame) point = { x: frame.x + frame.w / 2, y: frame.y + frame.h / 2 };
       if (fresh.role === 'AXLink') link = fresh.url;
-      pos.element_token = fresh.element_token;
-    } else if (clicking) {
+      if (!labelRef) pos.element_token = fresh.element_token;
+    }
+    if (coordinates) {
       const updated = pageRect(state, page);
       if (!this.rect || !updated || ['left','top','width','height'].some(k => this.rect[k] !== updated[k]) ||
-        this.geometry !== geometry(page.frame) || ![args.x,args.y].every(Number.isFinite) ||
-        args.x < 0 || args.y < 0 || args.x >= this.rect.width || args.y >= this.rect.height) {
+        this.geometry !== geometry(page.frame)) {
         throw new Error('截图已过期或坐标不在网页内。请重新读取带截图的网页。');
       }
-      pos.x = this.rect.left + args.x;
-      pos.y = this.rect.top + args.y;
       const win = state.window_bounds;
+      pos.x = labelRef ? Math.floor((point.x - win.x) * state.screenshot_width / win.width) : this.rect.left + args.x;
+      pos.y = labelRef ? Math.floor((point.y - win.y) * state.screenshot_height / win.height) : this.rect.top + args.y;
+      if (![pos.x, pos.y].every(Number.isFinite) || pos.x < updated.left || pos.y < updated.top ||
+          pos.x >= updated.left + updated.width || pos.y >= updated.top + updated.height) throw new RefreshPageError();
       const x = win.x + pos.x * win.width / state.screenshot_width;
       const y = win.y + pos.y * win.height / state.screenshot_height;
       point = { x, y };
-      const links = contentOf(state, page).filter(({ role, frame: f, url }) => role === 'AXLink' && url &&
+      const nodes = contentOf(state, page);
+      if (hovering && (!hovering.matches(nodes, page.frame, null, null, point) ||
+          !await hovering.samePoint(await this.crop(windowImage, state, updated, signal), updated, pos, this.crop, signal))) {
+        throw new RefreshPageError();
+      }
+      const links = nodes.filter(({ role, frame: f, url }) => role === 'AXLink' && url &&
         f && x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h);
-      if (links.length === 1) link = links[0].url;
+      if (!labelRef && links.length === 1 && (!hovering || hovering.added(nodes, page.frame).includes(links[0]))) link = links[0].url;
     }
     this.rect = undefined;
     this.refs.clear();
+    this.hover = undefined;
     const delivery_mode = 'background';
     if (secondary) {
       // 右键不会授予跳转到链接或新标签的权限。即使投递结果不确定，也只回读，绝不补发左键。
@@ -910,15 +945,55 @@ export class WebWindow {
         return { status: 'skipped', effect: '重复滚动已跳过，请先回读网页。' };
       }
       await call('scroll', { ...w, direction, by: 'page', amount });
-    } else if (name === 'browser_pointer' && args.action === 'hover' && pos.element_token) {
-      const rect = pageRect(state, page);
-      const win = state.window_bounds;
-      if (!frame || !rect) throw new Error('无有效截图或控件边界，无法悬停。');
-      const x = Math.floor((frame.x + frame.w / 2 - win.x) * state.screenshot_width / win.width);
-      const y = Math.floor((frame.y + frame.h / 2 - win.y) * state.screenshot_height / win.height);
-      if (![x, y].every(Number.isSafeInteger) || x < rect.left || y < rect.top ||
-          x >= rect.left + rect.width || y >= rect.top + rect.height) throw new Error('控件不在当前可见区域，请先滚动。');
-      await call('move_cursor', { target: { ...w, kind: 'window' }, x, y });
+    } else if (hover) {
+      const area = page.frame;
+      if (args.ref) {
+        if (!inView({ frame }, area)) throw new Error('控件不在当前可见区域，请先滚动。');
+        // 局部可见的行或长卡片只能取与视口相交部分的中心。
+        point = { x: (Math.max(frame.x, area.x) + Math.min(frame.x + frame.w, area.x + area.w)) / 2,
+          y: (Math.max(frame.y, area.y) + Math.min(frame.y + frame.h, area.y + area.h)) / 2 };
+      }
+      if (!point || ![point.x, point.y].every(Number.isFinite) || point.x < area.x || point.y < area.y ||
+          point.x >= area.x + area.w || point.y >= area.y + area.h) throw new Error('悬停位置不在网页内。');
+      this.navigation = this.route = undefined;
+      // 再次悬停同一入口时，已展开的菜单仍须可读。进入下一层时才改用新的对照页面。
+      const changes = hovering?.sameTrigger(point, area) ? hovering :
+        new HoverChanges(contentOf(state, page), area, control, point);
+      if (this.isolated) {
+        const controls = browserControls(state);
+        const root = controls.find(n => n.role === 'AXWindow' && n.parent_index == null);
+        const handles = controls.filter(n => root?.element_index != null && n.parent_index === root.element_index &&
+          n.role === 'AXTextArea' && n.automation_id === 'zerox-cu.hover' &&
+          n.element_token && !n.protected && n.enabled !== false && n.frame?.y >= area.y + area.h - 1);
+        if (handles.length !== 1) throw new Error('此独立窗口不支持悬停，请用新版独立窗口重新打开。');
+        const value = JSON.stringify({ window: w.window_id, addressHash: digest(page.url),
+          width: area.w, height: area.h, x: point.x - area.x, y: point.y - area.y });
+        await call('set_value', { ...w, element_token: handles[0].element_token, value });
+      } else if (this.chrome || this.browser?.bundle === 'com.google.chrome.for.testing') {
+        const win = state.window_bounds ?? (await this.windows(w.pid, call)).find(x => x.window_id === w.window_id)?.bounds;
+        if (!win) throw new RefreshPageError();
+        const { data } = await call('window_hover', windowHover(w, {
+          bundle: this.browser.bundle, addressHash: digest(page.url),
+          bounds: [[win.x, win.y], [win.width, win.height]],
+          page: [[area.x, area.y], [area.w, area.h]], point: [point.x, point.y],
+        }));
+        if (data.status === 'changed') throw new RefreshPageError();
+        if (data.status === 'mismatch') return { status: data.status,
+          notice: '未发送悬停。后台悬停扩展与目标标签页或页面尺寸不符，请核对窗口后重新连接。' };
+        if (data.status !== 'sent') return { status: data.status, notice: data.status === 'permission' ?
+          '未发送悬停。请在系统设置的辅助功能中允许 zerox-cu 操作，或改用独立后台窗口。' :
+          '该 Chrome 窗口当前未激活，未发送悬停。请保持目标窗口在最前并暂停操作，或在环境检查中配置 Chrome 后台悬停。不需要原登录态时也可选独立后台窗口。' };
+      } else {
+        const rect = pageRect(state, page), win = state.window_bounds;
+        if (!rect) throw new Error('无有效截图，无法确认悬停位置。');
+        const x = Math.floor((point.x - win.x) * state.screenshot_width / win.width);
+        const y = Math.floor((point.y - win.y) * state.screenshot_height / win.height);
+        if (x < rect.left || y < rect.top || x >= rect.left + rect.width || y >= rect.top + rect.height) {
+          throw new Error('控件不在当前可见区域，请先滚动。');
+        }
+        await call('move_cursor', { target: { ...w, kind: 'window' }, x, y });
+      }
+      this.hover = changes;
     } else if (name === 'browser_type' && pos.element_token && typeof args.text === 'string') {
       const key = { ...w, ...pos, delivery_mode };
       await call('click', key);

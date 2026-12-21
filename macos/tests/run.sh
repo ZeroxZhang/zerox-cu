@@ -6,10 +6,10 @@ trap 'rm -rf -- "$temp"' EXIT
 export CLANG_MODULE_CACHE_PATH="${ZEROX_CU_MODULE_CACHE:-$temp/modules}"
 args=(-swift-version 5 -target "$(uname -m)-apple-macos14.0" -module-cache-path "$CLANG_MODULE_CACHE_PATH" -parse-as-library)
 xcrun swiftc "${args[@]}" -typecheck macos/*.swift
-for helper in BackgroundWeb BrowserSupport; do
+for helper in BackgroundWeb BrowserSupport InputCheck; do
   xcrun swiftc -swift-version 5 -typecheck -module-cache-path "$CLANG_MODULE_CACHE_PATH" "macos/resources/$helper.swift"
 done
-xcrun swiftc "${args[@]}" macos/{AgentInbox,AgentProtocol,AgentTransport,MCPServer,Bridge,Workspace,ModelSettings}.swift macos/tests/Smoke.swift macos/tests/AgentFlow.swift -o "$temp/Smoke"
+xcrun swiftc "${args[@]}" macos/{AgentInbox,AgentProtocol,AgentTransport,MCPServer,Bridge,Workspace,ModelSettings,ChromeHover}.swift macos/tests/Smoke.swift macos/tests/AgentFlow.swift -o "$temp/Smoke"
 "$temp/Smoke"
 if [[ "${1:-}" == --background || "${1:-}" == --web ]]; then
   xcrun swiftc "${args[@]}" macos/tests/InputFixture.swift -o "$temp/InputFixture"

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CodeMode } from '../src/codemode.mjs';
 import { WebWindow, describePage } from '../src/window-web.mjs';
+import { digest } from '../src/web-tabs.mjs';
 import { browserLaunch, pageRect } from '../src/system.mjs';
 import { backgroundBundle, backgroundTitle } from '../src/background-web.mjs';
 import { instructions } from '../src/prompt.mjs';
@@ -299,11 +300,210 @@ test('操作前用新树核对控件身份，拒绝位置变化和复用旧控�
   assert.equal((await rt.execute('return web.click(load("ref"))')).isError, true);
   assert.equal((await rt.execute('return web.rightClick(load("ref"))')).isError, true);
   mode = '';
-  assert.equal((await rt.execute('return web.hover(load("ref"))')).isError, false);
+  const hovered = await rt.execute('return web.hover(load("ref"))');
+  assert.equal(hovered.isError, false);
+  assert.match(JSON.parse(hovered.content[0].text).notice, /未识别到新增/);
+  assert.equal(rt.pendingVerification, false);
+  assert.equal(calls.filter(c => c.name === 'move_cursor').length, 1);
   const cursor = calls.find(c => c.name === 'move_cursor');
   assert.deepEqual(cursor.target, { kind: 'window', pid, window_id: 22 });
   assert.deepEqual([cursor.x,cursor.y], [230,110]);
   assert.ok(!calls.some(c => c.name.endsWith('click')));
+});
+
+const floating = (role, label, index, y, extra = {}) => ({ role, label,
+  parent_index: 5, element_index: index, frame: { x: 60, y, w: 120, h: 24 }, ...extra });
+
+test('悬停自动等待页尾延迟菜单，支持多层悬停，按最新引用仅选择一次', async () => {
+  let probes = 0;
+  const { rt, calls, events } = fixture({ prior: resume, fast: true, start: { mode: 'web', recipes: new Recipes() },
+    edit: (state, n) => {
+      state.elements.push(floating('AXStaticText', '实时计数 ' + n, 19, -650));
+      for (let i = 0; i < 405; i++) state.elements.push(floating('AXStaticText', '常驻' + i, 20 + i, -100));
+      const moves = calls.filter(c => c.name === 'move_cursor').length;
+      if (!moves || ++probes < 4 || calls.some(c => c.name === 'click')) return;
+      state.elements.push(floating('AXMenuItem', '子菜单', 500, -900, { element_token: 'first' + n }),
+        floating('AXButton', '不可用', 501, -800, { element_token: 'bad', enabled: false }),
+        floating('AXButton', '不可见', 502, 10, { element_token: 'bad' }),
+        floating('AXStaticText', '私密', 503, -840, { protected: true }),
+        floating('AXButton', '工具栏', 504, -800, { parent_index: 3, element_token: 'bad' }));
+      if (moves > 1) state.elements.push(floating('AXButton', '导出', 505, -850, { element_token: 'next' + n }));
+    } });
+  const first = await rt.execute('const s=await web.open();return tools.web_hover_read({inputs:[s.actions[0].split(" ")[0]]})');
+  assert.equal(first.isError, false, first.content[0].text);
+  const sub = JSON.parse(first.content[0].text).hover;
+  assert.deepEqual(sub.items.map(i => i.name), ['子菜单']);
+  assert.deepEqual(sub.text, []);
+  assert.ok(probes >= 5);
+  assert.deepEqual(events.at(-1).operations, ['resume', 'hover', 'read']);
+  const next = await rt.execute('return web.hover({ref:"' + sub.items[0].ref + '"})');
+  const leaf = JSON.parse(next.content[0].text).hover;
+  assert.deepEqual(leaf.items.map(i => i.name), ['导出']);
+  assert.equal(calls.filter(c => c.name === 'move_cursor').length, 2);
+  assert.ok(!calls.some(c => c.name.endsWith('click')));
+  assert.equal((await rt.execute('await web.click("' + leaf.items[0].ref + '");return web.read()')).isError, false);
+  const writes = calls.filter(c => c.name.endsWith('click'));
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].element_token, 'next' + calls.slice(0, calls.indexOf(writes[0])).filter(c => c.name === 'get_window_state').length);
+});
+
+test('悬停同一入口时保留已展开的选项，可在一段脚本里按唯一标题点击并核实结果', async () => {
+  const { rt, calls } = fixture({ prior: resume, fast: true, edit: state => {
+    if (calls.some(c => c.name === 'click')) state.elements.push(floating('AXHeading', '已打开', 30, -830));
+    else if (calls.some(c => c.name === 'move_cursor')) state.elements.push(
+      floating('AXHeading', '新建文档', 20, -880), floating('AXStaticText', '查看说明', 21, -850));
+  } });
+  const result = await rt.execute('const s=await web.open();const m=await web.hover(s.actions[0].split(" ")[0]);' +
+    'const menu=await web.hover(m.actions[0].split(" ")[0]);const items=menu.hover.items.filter(i=>i.name==="新建文档");' +
+    'if(items.length!==1)return menu;await web.click(items[0].ref);return web.read()');
+  assert.equal(result.isError, false, result.content[0].text);
+  assert.match(result.content[0].text, /已打开/);
+  assert.equal(calls.filter(c => c.name === 'move_cursor').length, 2);
+  assert.equal(calls.filter(c => c.name === 'click').length, 1);
+});
+
+test('悬停卡片只给可见标题一个定位点，点击前复核位置、像素和菜单是否仍在', async () => {
+  for (const change of ['none', 'closed', 'moved', 'pixels', 'disabled']) {
+    let changed = false;
+    const { rt, calls } = fixture({ prior: resume, fast: true,
+      crop: async (frame, state, rect) => ({ type: 'image', mimeType: 'image/jpeg',
+        data: rect.width === 40 ? frame.data : (changed && change === 'pixels' ? 'NEW' : 'PAGE') }),
+      edit: state => {
+        if (!calls.some(c => c.name === 'move_cursor') || (changed && change === 'closed')) return;
+        const y = changed && change === 'moved' ? -890 : -900;
+        state.elements.push(floating('AXHeading', '创建新人群', 15, y, { enabled: !(changed && change === 'disabled') }),
+          floating('AXStaticText', '创建新人群', 16, y, { parent_index: 15 }));
+      } });
+    const result = await rt.execute('await web.open();return web.hover(30,40)');
+    assert.equal(result.isError, false, result.content[0].text);
+    const hover = JSON.parse(result.content[0].text).hover;
+    assert.equal(hover.items.length, 1);
+    assert.equal(hover.items[0].kind, 'text');
+    assert.deepEqual(hover.text, ['创建新人群']);
+    const move = calls.find(c => c.name === 'move_cursor');
+    assert.deepEqual([move.x, move.y], [230, 110]);
+    changed = true;
+    const target = change === 'closed' ? '{x:60,y:65}' : JSON.stringify(hover.items[0].ref);
+    const click = await rt.execute('await web.click(' + target + ');return web.read()');
+    const clicks = calls.filter(c => c.name === 'click');
+    if (change === 'none') {
+      assert.equal(click.isError, false, click.content[0].text);
+      assert.deepEqual(clicks, [{ name: 'click', pid, window_id: 22, x: 260, y: 135, delivery_mode: 'background' }]);
+    } else {
+      assert.equal(click.isError, true, change);
+      assert.match(click.content[0].text, /本次操作未发送/);
+      assert.equal(clicks.length, 0);
+    }
+  }
+});
+
+test('悬停支持按可见行文字定位，过期、越界、混用按键、越权和跨窗口请求不投递', async () => {
+  const { rt, calls } = fixture({ prior: resume, fast: true, edit: state => {
+    state.observations.push(floating('AXStaticText', '列表行', undefined, -976, { in_web_content: true }));
+    if (calls.some(c => c.name === 'move_cursor')) state.elements.push(floating('AXButton', '更多', 15, -890, { element_token: 'more' }));
+  } });
+  const result = await rt.execute('await web.open();const page=await web.read({query:"列表行",shot:true});' +
+    'store("row",page.hoverTargets[0].ref);return page');
+  assert.equal(result.isError, false, result.content[0].text);
+  for (const script of ['web.click(load("row"))', 'web.hover({ref:load("row"),x:0,y:0})', 'web.hover(-1,2)',
+    'web.hover({x:0,y:805})', 'web.hover({x:1,y:3,button:"left"})', 'web.hover({ref:load("row"),foreground:true})',
+    'web.hover({ref:load("row"),target:{kind:"window",pid:123}})']) {
+    assert.equal((await rt.execute('return ' + script)).isError, true, script);
+  }
+  assert.ok(!calls.some(c => c.name === 'move_cursor' || c.name === 'click'));
+  const active = await rt.execute('await web.hover(load("row"))');
+  assert.equal(active.isError, false, active.content[0].text);
+  assert.equal(JSON.parse(active.content[0].text).hover.items[0].name, '更多');
+  assert.equal(calls.find(c => c.name === 'move_cursor').y, 75);
+  assert.equal((await rt.execute('return web.hover(load("row"))')).isError, true);
+  assert.equal(calls.filter(c => c.name === 'move_cursor').length, 1);
+});
+
+test('Chrome 悬停仅投递给核对过的窗口，不能发送时说明原因，不用虚拟指针冒充成功', async () => {
+  const chrome = { ...browser, name: 'Google Chrome', bundle: 'com.google.Chrome' };
+  for (const status of ['sent', 'inactive', 'permission', 'changed', 'mismatch']) {
+    const checked = [];
+    const inputCheck = {
+      check: async process => checked.push(process),
+      hover: async args => {
+        assert.deepEqual(checked, [pid]);
+        assert.deepEqual(JSON.parse(JSON.stringify(args)), { pid, window_id: 22, delivery_mode: 'background' });
+        checked.push('hover');
+        return { structuredContent: { status } };
+      },
+    };
+    const { rt, calls } = fixture({ prior: { ...resume, bundle: chrome.bundle }, fast: true, resolve: async () => chrome,
+      start: { mode: 'web', canSee: false, inputCheck },
+      edit: (state, n) => {
+        delete state.window_bounds;
+        if (n > 2) state.elements[5].element_index = 120;
+        if (checked.includes('hover')) state.elements.push(floating('AXButton', '出现了', 20, -900, { element_token: 'later' }));
+      } });
+    const r = await rt.execute('const s=await web.open();return web.hover(s.actions[0].split(" ")[0])');
+    assert.equal(r.isError, status === 'changed', r.content[0].text);
+    assert.deepEqual(checked, [pid, 'hover']);
+    assert.ok(calls.every(c => ['get_window_state', 'list_windows'].includes(c.name) && !c.include_screenshot));
+    if (status === 'changed') assert.match(r.content[0].text, /未发送/);
+    else if (status === 'sent') assert.equal(JSON.parse(r.content[0].text).hover.items[0].name, '出现了');
+    else {
+      assert.equal(JSON.parse(r.content[0].text).hover, undefined);
+      assert.match(JSON.parse(r.content[0].text).notice, /未发送悬停/);
+      assert.match((await rt.execute('return web.click(33,40)')).content[0].text, /本次点击未发送/);
+      assert.ok(!calls.some(c => c.name === 'click'));
+    }
+  }
+});
+
+test('独立窗口悬停只允许写入窗口直属的专用控件，不把网页同名输入框当成助手', async () => {
+  for (const genuine of [false, true]) {
+    const { rt, calls } = fixture({ isolated: true, fast: true, launch: async () => ({ pid, window_id: 22 }),
+      start: { mode: 'web', url, canSee: false }, edit: state => {
+        state.window_title = backgroundTitle;
+        state.elements[0].automation_id = 'zerox-cu.address';
+        state.elements[3].url = url;
+        state.elements.unshift({ role: 'AXWindow', element_index: 0 });
+        const handle = { role: 'AXTextArea', automation_id: 'zerox-cu.hover', frame: { x: 21, y: 1, w: 16, h: 16 } };
+        state.elements.push({ ...handle, element_index: 40, element_token: 'malicious', parent_index: 5 });
+        if (genuine) state.elements.push({ ...handle, element_index: 41, element_token: 'real', parent_index: 0 });
+        if (calls.some(c => c.name === 'set_value')) state.elements.push(floating('AXStaticText', '提示内容', 30, -890));
+      } });
+    const result = await rt.execute('const s=await web.open();return web.hover(s.actions[0].split(" ")[0])');
+    assert.equal(result.isError, !genuine, result.content[0].text);
+    const inputs = calls.filter(c => c.name !== 'get_window_state');
+    assert.deepEqual(inputs, genuine ? [{ name: 'set_value', pid, window_id: 22, element_token: 'real',
+      value: JSON.stringify({ window: 22, addressHash: digest(url), width: 1680, height: 966, x: 36, y: 48 }) }] : []);
+    if (genuine) assert.deepEqual(JSON.parse(result.content[0].text).hover.text, ['提示内容']);
+  }
+});
+
+test('悬停时短暂出现又消失的文字只作记录，失效引用不能点击', async () => {
+  let seen = 0;
+  const { rt, calls } = fixture({ prior: resume, fast: true, edit: state => {
+    if (calls.filter(c => c.name === 'move_cursor').length > seen) {
+      state.elements.push(floating('AXMenuItem', '短暂菜单', 15, -800, { element_token: 'transient' }));
+      seen++;
+    }
+  } });
+  const result = await rt.execute('await web.open();return web.hover({x:33,y:40})');
+  const { hover, notice } = JSON.parse(result.content[0].text);
+  assert.deepEqual(hover, { items: [], text: [], disappeared: ['短暂菜单'] });
+  assert.match(notice, /已消失/);
+  assert.ok(![...rt.webWindow.refs.values()].some(n => n.element_token === 'transient'));
+  assert.match((await rt.execute('return web.click(45,143)')).content[0].text, /本次点击未发送/);
+  const queued = await rt.execute('await Promise.all([web.hover(33,40),web.rightClick(45,143)])');
+  assert.equal(seen, 2);
+  assert.match(queued.content[0].text, /本次点击未发送/);
+  assert.ok(!calls.some(c => c.name.endsWith('click')));
+});
+
+test('只读委派不能通过网页方法或内置模板触发悬停', async () => {
+  const { rt, calls } = fixture({ prior: resume, fast: true,
+    start: { mode: 'web', recipes: new Recipes(), delegation: { readOnly: true } } });
+  await rt.execute('const s=await web.open();store("ref",s.actions[0].split(" ")[0])');
+  for (const action of ['web.hover(load("ref"))', 'tools.web_hover_read({inputs:[load("ref")]})']) {
+    assert.match((await rt.execute('return ' + action)).content[0].text, /只读网页/);
+  }
+  assert.ok(calls.every(c => ['get_window_state', 'list_windows'].includes(c.name)));
 });
 
 test('工具库右键使用本次网页控件，回读新菜单，选项要用最新引用，右键不产生导航许可', async () => {

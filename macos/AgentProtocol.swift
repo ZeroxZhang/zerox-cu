@@ -75,7 +75,7 @@ enum AgentTool: String, CaseIterable {
         }
         if self == .run {
             p["mode"] = ["type": "string", "enum": ["desktop", "web"]]
-            p["readOnly"] = ["type": "boolean", "default": true, "description": "Default true. Desktop only reads existing windows. Web can open/read the target. Set false only for explicitly authorized interactions."]
+            p["readOnly"] = ["type": "boolean", "default": true, "description": "Default true. Desktop only reads existing windows. Web can open/read the target. Set false only for explicitly authorized interactions such as hovering, clicking or typing."]
             p["target"] = ["type": "object", "additionalProperties": false, "required": ["pid", "window_id"],
                            "properties": ["pid": number, "window_id": number], "description": "Optionally pin a desktop task to one known live window."]
             p["url"] = ["type": "string", "maxLength": 4096, "description": "Web only. Explicit HTTP(S) URL. Omit to let user choose existing tabs in the app."]
